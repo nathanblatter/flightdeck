@@ -37,13 +37,16 @@ JOIN items b ON b.id = l.from_item_id AND b.deleted_at IS NULL
 WHERE l.kind = 'blocks' AND b.status NOT IN ('done', 'wontfix');
 
 -- name: ListReadyItems :many
--- Open items across active projects that are NOT blocked by any open blocker,
--- ranked for "what should I work on": priority, then in_progress/todo, then age.
--- Private projects are included only when asked for by project_id.
+-- Open items across live projects (in_progress or blocked) that are NOT
+-- blocked by any open blocker, ranked for "what should I work on": priority,
+-- then in_progress/todo, then age. Private projects, and projects that are
+-- not live (idea, backlog, paused...), are included only when asked for by
+-- project_id.
 SELECT i.*, p.slug AS project_slug
 FROM items i
-JOIN projects p ON p.id = i.project_id AND p.status = 'active'
+JOIN projects p ON p.id = i.project_id
 WHERE i.deleted_at IS NULL
+  AND (sqlc.narg('project_id')::uuid IS NOT NULL OR p.status IN ('in_progress', 'blocked'))
   AND i.status NOT IN ('done', 'wontfix')
   AND i.type <> 'reference'
   AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))

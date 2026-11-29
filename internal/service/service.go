@@ -427,7 +427,9 @@ func (s *Service) GlobalContext(ctx context.Context, v Verbosity, domain string)
 }
 
 func (s *Service) buildGlobalContext(ctx context.Context, v Verbosity, domain string, key string) (dto.GlobalContext, error) {
-	active := "active"
+	// "active" is the live set (in_progress or blocked): idea and backlog
+	// projects exist without being worked, so they stay off the map.
+	active := ProjectStatusActive
 	var dom *string
 	if domain != "" {
 		dom = &domain
@@ -476,6 +478,12 @@ func (s *Service) buildGlobalContext(ctx context.Context, v Verbosity, domain st
 }
 
 // countsByProject returns per-project status→count maps for non-deleted items.
+// ItemCountsByProject returns item counts per status for every project
+// (reference items excluded) — the numbers on a project board card.
+func (s *Service) ItemCountsByProject(ctx context.Context) (map[uuid.UUID]map[string]int, error) {
+	return s.countsByProject(ctx)
+}
+
 func (s *Service) countsByProject(ctx context.Context) (map[uuid.UUID]map[string]int, error) {
 	rows, err := s.St.CountItemsByStatus(ctx)
 	if err != nil {

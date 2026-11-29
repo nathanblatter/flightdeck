@@ -131,7 +131,7 @@ RETURNING *;
 SELECT i.*, p.slug AS project_slug,
        COALESCE((SELECT max(a.created_at) FROM activity a WHERE a.item_id = i.id), i.created_at)::timestamptz AS last_activity
 FROM items i
-JOIN projects p ON p.id = i.project_id AND p.status = 'active'
+JOIN projects p ON p.id = i.project_id AND p.status IN ('in_progress', 'blocked')
 WHERE i.deleted_at IS NULL
   AND i.status NOT IN ('done', 'wontfix')
   AND i.due_at IS NOT NULL

@@ -1,5 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chipLabel, COLUMNS, PRIORITY_COLOR, PRIORITY_RANK, formatDue, isOverdue, projectColor, projectTreeOrder, relativeTime, updateNotice } from "./lib";
+import { chipLabel, COLUMNS, PRIORITY_COLOR, PRIORITY_RANK, PROJECT_COLUMNS, PROJECT_STATUS_CHOICES, firstSentence, formatDue, isOverdue, openItemCount, projectColor, projectTreeOrder, relativeTime, updateNotice } from "./lib";
+
+describe("project lifecycle", () => {
+  it("orders the projects board idea to done and keeps paused off it", () => {
+    expect(PROJECT_COLUMNS.map((c) => c.id)).toEqual([
+      "idea",
+      "backlog",
+      "in_progress",
+      "blocked",
+      "done",
+    ]);
+    expect(PROJECT_STATUS_CHOICES.map((c) => c.id)).toEqual([
+      "idea",
+      "backlog",
+      "in_progress",
+      "blocked",
+      "paused",
+      "done",
+    ]);
+  });
+  it("counts every item that is not done or wontfix as open", () => {
+    expect(openItemCount({ backlog: 2, todo: 1, blocked: 1, done: 9, wontfix: 4 })).toBe(4);
+    expect(openItemCount({})).toBe(0);
+    expect(openItemCount(undefined)).toBe(0);
+  });
+  it("cuts a summary to its first sentence", () => {
+    expect(firstSentence("Budget app v1.2 is live. More detail follows.")).toBe("Budget app v1.2 is live.");
+    expect(firstSentence("No terminator here")).toBe("No terminator here");
+    expect(firstSentence("First line\nsecond line")).toBe("First line");
+    expect(firstSentence("")).toBe("");
+  });
+});
 
 describe("formatDue", () => {
   const now = new Date(2026, 10, 9, 12, 0, 0); // Nov 9 2026, local

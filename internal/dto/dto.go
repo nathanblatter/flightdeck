@@ -49,6 +49,9 @@ type Project struct {
 	SiteURL      *string   `json:"site_url,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+	// ItemCounts is items per status (reference items excluded). Only the
+	// REST project listing fills it, for the projects board cards.
+	ItemCounts map[string]int `json:"item_counts,omitempty"`
 }
 
 func ToProject(p store.Project) Project {

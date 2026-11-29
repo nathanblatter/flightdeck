@@ -191,7 +191,7 @@ const listAgendaItems = `-- name: ListAgendaItems :many
 SELECT i.id, i.project_id, i.type, i.title, i.body, i.status, i.priority, i.assignee, i.position, i.source, i.external_ref, i.tags, i.metadata, i.created_at, i.updated_at, i.closed_at, i.deleted_at, i.search, i.idempotency_key, i.acceptance_criteria, i.seq, i.ref, i.version, i.embedding, i.embedding_model, i.due_at, i.recur, p.slug AS project_slug,
        COALESCE((SELECT max(a.created_at) FROM activity a WHERE a.item_id = i.id), i.created_at)::timestamptz AS last_activity
 FROM items i
-JOIN projects p ON p.id = i.project_id AND p.status = 'active'
+JOIN projects p ON p.id = i.project_id AND p.status IN ('in_progress', 'blocked')
 WHERE i.deleted_at IS NULL
   AND i.status NOT IN ('done', 'wontfix')
   AND i.due_at IS NOT NULL

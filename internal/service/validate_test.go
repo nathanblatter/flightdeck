@@ -90,7 +90,7 @@ func TestRejectedIsValidActivityKind(t *testing.T) {
 }
 
 func TestValidateProjectStatus(t *testing.T) {
-	for _, ok := range []string{"active", "paused", "done", "archived"} {
+	for _, ok := range []string{"idea", "backlog", "in_progress", "blocked", "paused", "done", "archived", "active"} {
 		s := ok
 		if err := ValidateProjectStatus(&s); err != nil {
 			t.Fatalf("%s should be valid: %v", ok, err)

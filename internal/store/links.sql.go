@@ -169,8 +169,9 @@ func (q *Queries) ListOpenBlockingEdges(ctx context.Context) ([]ListOpenBlocking
 const listReadyItems = `-- name: ListReadyItems :many
 SELECT i.id, i.project_id, i.type, i.title, i.body, i.status, i.priority, i.assignee, i.position, i.source, i.external_ref, i.tags, i.metadata, i.created_at, i.updated_at, i.closed_at, i.deleted_at, i.search, i.idempotency_key, i.acceptance_criteria, i.seq, i.ref, i.version, i.embedding, i.embedding_model, i.due_at, i.recur, p.slug AS project_slug
 FROM items i
-JOIN projects p ON p.id = i.project_id AND p.status = 'active'
+JOIN projects p ON p.id = i.project_id
 WHERE i.deleted_at IS NULL
+  AND ($1::uuid IS NOT NULL OR p.status IN ('in_progress', 'blocked'))
   AND i.status NOT IN ('done', 'wontfix')
   AND i.type <> 'reference'
   AND ($1::uuid IS NULL OR i.project_id = $1)
@@ -224,9 +225,11 @@ type ListReadyItemsRow struct {
 	ProjectSlug        string          `json:"project_slug"`
 }
 
-// Open items across active projects that are NOT blocked by any open blocker,
-// ranked for "what should I work on": priority, then in_progress/todo, then age.
-// Private projects are included only when asked for by project_id.
+// Open items across live projects (in_progress or blocked) that are NOT
+// blocked by any open blocker, ranked for "what should I work on": priority,
+// then in_progress/todo, then age. Private projects, and projects that are
+// not live (idea, backlog, paused...), are included only when asked for by
+// project_id.
 func (q *Queries) ListReadyItems(ctx context.Context, arg ListReadyItemsParams) ([]ListReadyItemsRow, error) {
 	rows, err := q.db.Query(ctx, listReadyItems, arg.ProjectID, arg.Lim)
 	if err != nil {

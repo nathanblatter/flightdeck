@@ -799,3 +799,50 @@ textarea {
   flex: 1;
   line-height: 1.35;
 }
+
+/* projects board */
+.filterbar[hidden] {
+  display: none;
+}
+.project-board {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+.project-board .board {
+  flex: 1;
+  min-height: 0;
+}
+.project-board-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.project-board-bar select {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.project-board-bar .check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.project-card-name {
+  font-weight: 600;
+}
+.project-card-summary {
+  margin-top: 4px;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* An empty column still has to be a drop target worth aiming at. */
+.project-board .column {
+  min-height: 140px;
+}

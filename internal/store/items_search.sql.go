@@ -38,7 +38,7 @@ SELECT id, project_id, type, title, body, status, priority, assignee, position, 
                         i.position ASC
            ) AS rn
     FROM items i
-    JOIN projects p ON p.id = i.project_id AND p.status = 'active' AND p.sensitivity <> 'private'
+    JOIN projects p ON p.id = i.project_id AND p.status IN ('in_progress', 'blocked') AND p.sensitivity <> 'private'
     WHERE i.deleted_at IS NULL AND i.status NOT IN ('done', 'wontfix')
       AND i.type <> 'reference'
 ) s

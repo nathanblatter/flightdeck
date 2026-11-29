@@ -6,8 +6,16 @@ import {
   type Project,
   type ProjectDomain,
   type ProjectSensitivity,
+  type ProjectStatus,
 } from "../api";
-import { chipLabel, projectColor, projectTreeOrder, relativeTime, TYPE_GLYPH } from "../lib";
+import {
+  chipLabel,
+  projectColor,
+  projectTreeOrder,
+  PROJECT_STATUS_CHOICES,
+  relativeTime,
+  TYPE_GLYPH,
+} from "../lib";
 import { ProjectSharing } from "./Sharing";
 
 export function ProjectDrawer({
@@ -45,12 +53,13 @@ export function ProjectDrawer({
     },
   });
 
-  // Deletion is two deliberate steps. Archiving is reversible and hides the
+  // The same mutation moves the project through its lifecycle (the Status
+  // picker) and archives or restores it. Deletion is two deliberate steps. Archiving is reversible and hides the
   // project from orient reads and pickers; purging is the hard delete and is
   // only offered once archived, behind a type-the-slug confirmation.
   const [confirmSlug, setConfirmSlug] = useState("");
   const archive = useMutation({
-    mutationFn: (status: "archived" | "active") => api.patchProject(slug, { status }),
+    mutationFn: (status: ProjectStatus) => api.patchProject(slug, { status }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["context"] });
       qc.invalidateQueries({ queryKey: ["projects"] });
@@ -134,6 +143,30 @@ export function ProjectDrawer({
                 ✕
               </button>
             </header>
+
+            {data.project.status !== "archived" && (
+              <section>
+                <label className="field-label">Status</label>
+                <select
+                  value={data.project.status}
+                  disabled={archive.isPending}
+                  onChange={(e) => archive.mutate(e.target.value as ProjectStatus)}
+                >
+                  {PROJECT_STATUS_CHOICES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="muted sm">
+                  Idea and backlog projects are tracked but not being worked: agents
+                  leave them out of the global context and the agenda.
+                </p>
+                {archive.isError && (
+                  <span className="muted sm">{(archive.error as Error).message}</span>
+                )}
+              </section>
+            )}
 
             <section>
               <label className="field-label">Parent project</label>
@@ -343,9 +376,9 @@ export function ProjectDrawer({
                     <button
                       className="btn"
                       disabled={archive.isPending}
-                      onClick={() => archive.mutate("active")}
+                      onClick={() => archive.mutate("in_progress")}
                     >
-                      {archive.isPending ? "Restoring…" : "Restore to active"}
+                      {archive.isPending ? "Restoring…" : "Restore to in progress"}
                     </button>
                   </div>
                   <label className="sm">
