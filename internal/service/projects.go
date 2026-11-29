@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 
+	"flightdeck/internal/auth"
 	"flightdeck/internal/store"
 )
 
@@ -22,9 +23,38 @@ type ProjectPurgeCounts struct {
 
 // UpdateProject patches project fields and drops the orient caches, so a
 // status/domain/sensitivity change shows up on the next global context read
-// instead of after the cache TTL.
+// instead of after the cache TTL. A status move is recorded the way an item's
+// is: a project-level `status_change` activity (from → to) by the calling
+// actor, plus a project.status_changed event for webhooks and the live UI.
 func (s *Service) UpdateProject(ctx context.Context, p store.UpdateProjectParams) (store.Project, error) {
-	row, err := s.St.UpdateProject(ctx, p)
+	p.Status = CanonicalProjectStatus(p.Status)
+	var row store.Project
+	err := s.St.WithTx(ctx, func(q *store.Queries) error {
+		var prev store.Project
+		var err error
+		if p.Status != nil {
+			if prev, err = q.GetProjectBySlug(ctx, p.Slug); err != nil {
+				return err
+			}
+		}
+		if row, err = q.UpdateProject(ctx, p); err != nil {
+			return err
+		}
+		if p.Status == nil || prev.Status == row.Status {
+			return nil
+		}
+		if _, err = q.CreateActivity(ctx, store.CreateActivityParams{
+			ProjectID: row.ID,
+			Kind:      strptr("status_change"),
+			Actor:     strptr(auth.Actor(ctx)),
+			Body:      strptr(fmt.Sprintf("project %s → %s", prev.Status, row.Status)),
+		}); err != nil {
+			return err
+		}
+		return s.enqueue(ctx, q, row.ID, "project.status_changed", map[string]any{
+			"project": row.Slug, "from": prev.Status, "to": row.Status,
+		})
+	})
 	if err != nil {
 		return store.Project{}, err
 	}
@@ -39,11 +69,8 @@ func (s *Service) UpdateProject(ctx context.Context, p store.UpdateProjectParams
 // over MCP.
 func (s *Service) ArchiveProject(ctx context.Context, slug string) error {
 	archived := "archived"
-	if _, err := s.St.UpdateProject(ctx, store.UpdateProjectParams{Slug: slug, Status: &archived}); err != nil {
-		return err
-	}
-	s.cache.clear()
-	return nil
+	_, err := s.UpdateProject(ctx, store.UpdateProjectParams{Slug: slug, Status: &archived})
+	return err
 }
 
 // PurgeProject hard-deletes an archived project and everything under it. The

@@ -155,9 +155,10 @@ func TestPurgeCascades(t *testing.T) {
 	if counts.Items != 1 {
 		t.Errorf("reported items: got %d, want 1", counts.Items)
 	}
-	// The item's own 'created' activity plus the decision logged above.
-	if counts.Activity != 2 {
-		t.Errorf("reported activity: got %d, want 2", counts.Activity)
+	// The item's own 'created' activity, the decision logged above, and the
+	// status_change the archive itself recorded.
+	if counts.Activity != 3 {
+		t.Errorf("reported activity: got %d, want 3", counts.Activity)
 	}
 
 	if n := countRows(t, st, `SELECT count(*) FROM projects WHERE slug = $1`, p.Slug); n != 0 {

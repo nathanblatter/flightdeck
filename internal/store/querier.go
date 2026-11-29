@@ -150,6 +150,8 @@ type Querier interface {
 	// (ListReferenceItemsByProject), never in open_items.
 	ListOpenItemsByProject(ctx context.Context, arg ListOpenItemsByProjectParams) ([]Item, error)
 	ListProjectShares(ctx context.Context) ([]ProjectShare, error)
+	// status filters to one lifecycle status; 'active' is the alias for the live
+	// set (in_progress or blocked), kept so pre-lifecycle callers keep working.
 	// Archived projects are excluded unless asked for by name (status='archived').
 	// That exclusion is what makes archiving mean something: without it 'archived'
 	// is just a label and the project still clutters every orient read and picker.
@@ -160,9 +162,11 @@ type Querier interface {
 	// Object keys owned by items about to be hard-deleted, so the maintenance
 	// sweep can remove the blobs before the rows cascade away.
 	ListPurgeableAttachmentKeys(ctx context.Context, deletedAt *time.Time) ([]string, error)
-	// Open items across active projects that are NOT blocked by any open blocker,
-	// ranked for "what should I work on": priority, then in_progress/todo, then age.
-	// Private projects are included only when asked for by project_id.
+	// Open items across live projects (in_progress or blocked) that are NOT
+	// blocked by any open blocker, ranked for "what should I work on": priority,
+	// then in_progress/todo, then age. Private projects, and projects that are
+	// not live (idea, backlog, paused...), are included only when asked for by
+	// project_id.
 	ListReadyItems(ctx context.Context, arg ListReadyItemsParams) ([]ListReadyItemsRow, error)
 	ListRecentActivityByProject(ctx context.Context, arg ListRecentActivityByProjectParams) ([]Activity, error)
 	ListRecentDecisionsByProject(ctx context.Context, arg ListRecentDecisionsByProjectParams) ([]Activity, error)

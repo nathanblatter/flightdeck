@@ -14,6 +14,7 @@ import { projectTreeOrder, updateNotice } from "./lib";
 import { SetupWizard } from "./components/SetupWizard";
 import { AcceptInvite } from "./components/Sharing";
 import { Board } from "./components/Board";
+import { ProjectBoard } from "./components/ProjectBoard";
 import { ActivityFeed } from "./components/ActivityFeed";
 import { ProjectDrawer } from "./components/ProjectDrawer";
 import { QuickAdd } from "./components/QuickAdd";
@@ -21,7 +22,7 @@ import { NewProject } from "./components/NewProject";
 import { ItemLinksModal } from "./components/ItemLinks";
 import { AgendaView } from "./components/Agenda";
 
-type View = "board" | "agenda" | "activity";
+type View = "board" | "projects" | "agenda" | "activity";
 
 export function App() {
   const [hasKey, setHasKey] = useState(!!getApiKey());
@@ -236,6 +237,12 @@ function Dashboard({
             Board
           </button>
           <button
+            className={view === "projects" ? "active" : ""}
+            onClick={() => setView("projects")}
+          >
+            Projects
+          </button>
+          <button
             className={view === "agenda" ? "active" : ""}
             onClick={() => setView("agenda")}
           >
@@ -290,7 +297,7 @@ function Dashboard({
         </div>
       )}
 
-      <div className="filterbar">
+      <div className="filterbar" hidden={view === "projects"}>
         <select
           value={projectFilter}
           onChange={(e) => setProjectFilter(e.target.value)}
@@ -368,6 +375,8 @@ function Dashboard({
             onOpenProject={setDrawerSlug}
             onOpenItem={setLinksItem}
           />
+        ) : view === "projects" ? (
+          <ProjectBoard projects={projects} onOpenProject={setDrawerSlug} />
         ) : view === "agenda" ? (
           <AgendaView
             projects={projects}

@@ -1,4 +1,4 @@
-import type { ItemStatus, Priority } from "./api";
+import type { ItemStatus, Priority, ProjectStatus } from "./api";
 
 // Kanban columns in board order. `wontfix` is intentionally omitted from the
 // board (reachable via filters) to keep the wall of cards meaningful.
@@ -9,6 +9,46 @@ export const COLUMNS: { id: ItemStatus; label: string }[] = [
   { id: "blocked", label: "Blocked" },
   { id: "done", label: "Done" },
 ];
+
+// Projects board columns in lifecycle order. `paused` is off the board by
+// default (the board can show it on request) and `archived` never appears.
+export const PROJECT_COLUMNS: { id: ProjectStatus; label: string }[] = [
+  { id: "idea", label: "Idea" },
+  { id: "backlog", label: "Backlog" },
+  { id: "in_progress", label: "In progress" },
+  { id: "blocked", label: "Blocked" },
+  { id: "done", label: "Done" },
+];
+export const PAUSED_COLUMN: { id: ProjectStatus; label: string } = {
+  id: "paused",
+  label: "Paused",
+};
+
+// Every status a project can be set to by hand, in lifecycle order, for
+// pickers. Archiving has its own control in the drawer's danger zone.
+export const PROJECT_STATUS_CHOICES: { id: ProjectStatus; label: string }[] = [
+  ...PROJECT_COLUMNS.slice(0, 4),
+  PAUSED_COLUMN,
+  PROJECT_COLUMNS[4],
+];
+
+// openItemCount is the number of items still open on a project: everything
+// but done and wontfix.
+export function openItemCount(counts?: Partial<Record<ItemStatus, number>>): number {
+  if (!counts) return 0;
+  let n = 0;
+  for (const [status, c] of Object.entries(counts)) {
+    if (status !== "done" && status !== "wontfix") n += c ?? 0;
+  }
+  return n;
+}
+
+// firstSentence trims a project summary to its opening sentence for a card.
+export function firstSentence(s: string): string {
+  const line = s.trim().split("\n")[0];
+  const m = line.match(/^.*?[.!?](?=\s|$)/);
+  return m ? m[0] : line;
+}
 
 export const PRIORITY_RANK: Record<Priority, number> = {
   urgent: 0,

@@ -17,7 +17,10 @@ var (
 	ValidLinkKinds      = []string{"blocks", "relates_to", "parent_of"}
 	ValidConfidences    = []string{"unspecified", "inferred", "confirmed"}
 	ValidRefKinds       = []string{"commit", "file", "pr", "branch", "url"}
-	ValidProjectStatus  = []string{"active", "paused", "done", "archived"}
+	// Project lifecycle (migrations/00025_project_lifecycle.sql): the board
+	// columns idea → backlog → in_progress → blocked → done, plus the off-board
+	// paused and archived.
+	ValidProjectStatus = []string{"idea", "backlog", "in_progress", "blocked", "paused", "done", "archived"}
 	// Project domain / sensitivity (migrations/00022_project_domain.sql).
 	ValidProjectDomains       = []string{"life", "school", "work"}
 	ValidProjectSensitivities = []string{"normal", "private"}
@@ -69,12 +72,41 @@ func ValidateItemFields(typ, status, priority *string) error {
 	return nil
 }
 
-// ValidateProjectStatus checks an optional project status; nil/empty is skipped.
+// ProjectStatusActive is the pre-lifecycle name for a project being worked. It
+// is no longer stored: a write of "active" means in_progress, and a filter on
+// "active" means the live set (in_progress or blocked).
+const ProjectStatusActive = "active"
+
+// ValidateProjectStatus checks an optional project status; nil/empty is
+// skipped. The "active" alias is accepted.
 func ValidateProjectStatus(status *string) error {
-	if status != nil && *status != "" {
+	if status != nil && *status != "" && *status != ProjectStatusActive {
 		return oneOf("status", *status, ValidProjectStatus)
 	}
 	return nil
+}
+
+// CanonicalProjectStatus maps a status about to be written onto the stored
+// vocabulary: "active" becomes in_progress, everything else passes through.
+func CanonicalProjectStatus(status *string) *string {
+	if status != nil && *status == ProjectStatusActive {
+		s := "in_progress"
+		return &s
+	}
+	return status
+}
+
+// ProjectLive reports whether a project is being worked (in_progress or
+// blocked) — the set the default cross-project views cover.
+func ProjectLive(status string) bool {
+	return status == "in_progress" || status == "blocked"
+}
+
+// ProjectCapturable reports whether quick capture should offer the project:
+// anything not shelved. Idea and backlog projects are included because loose
+// thoughts are exactly what lands on them.
+func ProjectCapturable(status string) bool {
+	return ProjectLive(status) || status == "idea" || status == "backlog"
 }
 
 // ValidateProjectDomain checks an optional project domain; nil/empty is skipped.

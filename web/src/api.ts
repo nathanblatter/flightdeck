@@ -13,7 +13,18 @@ export function clearApiKey() {
   localStorage.removeItem(KEY_STORAGE);
 }
 
-export type ProjectStatus = "active" | "paused" | "done" | "archived";
+// Project lifecycle: the projects board columns (idea → backlog → in_progress
+// → blocked → done) plus the off-board paused and archived. Idea and backlog
+// projects are tracked without being worked, so agents' default cross-project
+// views leave them out.
+export type ProjectStatus =
+  | "idea"
+  | "backlog"
+  | "in_progress"
+  | "blocked"
+  | "paused"
+  | "done"
+  | "archived";
 // Which part of life a project belongs to, and whether it is kept out of
 // cross-project agent surfaces (private). The web UI shows everything.
 export type ProjectDomain = "life" | "school" | "work";
@@ -72,6 +83,8 @@ export interface Project {
   site_url?: string;
   created_at: string;
   updated_at: string;
+  // Items per status (reference items excluded); sent by the project listing.
+  item_counts?: Partial<Record<ItemStatus, number>>;
 }
 
 // ProjectBrief is the slim child listing in a project context.
@@ -422,6 +435,7 @@ export const api = {
     name: string;
     summary?: string;
     parent?: string;
+    status?: ProjectStatus;
     domain?: ProjectDomain;
     sensitivity?: ProjectSensitivity;
   }) => req<Project>("POST", "/projects", body),

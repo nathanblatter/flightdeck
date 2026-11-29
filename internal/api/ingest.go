@@ -10,6 +10,7 @@ import (
 
 	"flightdeck/internal/auth"
 	"flightdeck/internal/dto"
+	"flightdeck/internal/service"
 	"flightdeck/internal/store"
 )
 
@@ -201,13 +202,13 @@ func (s *Server) ingestCapture(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, dto.ToItem(item))
 }
 
-// ingestProjects returns active project slugs (only the allowed ones for a
+// ingestProjects returns the slugs of projects open to capture — every status
+// but paused, done and archived (only the allowed ones for a
 // project-restricted key) as a flat string array — the
 // shape Shortcuts' "Choose from List" consumes without any unpacking actions.
 func (s *Server) ingestProjects(w http.ResponseWriter, r *http.Request) {
-	active := "active"
 	// Single-user capture picker: private projects must be fileable-to.
-	projects, err := s.St.ListProjects(r.Context(), store.ListProjectsParams{Status: &active, IncludePrivate: true})
+	projects, err := s.St.ListProjects(r.Context(), store.ListProjectsParams{IncludePrivate: true})
 	if err != nil {
 		writeDBError(w, err)
 		return
@@ -216,7 +217,7 @@ func (s *Server) ingestProjects(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.FromContext(r.Context())
 	slugs := make([]string, 0, len(projects))
 	for _, p := range projects {
-		if id.AllowsProject(p.ID) {
+		if service.ProjectCapturable(p.Status) && id.AllowsProject(p.ID) {
 			slugs = append(slugs, p.Slug)
 		}
 	}

@@ -6,6 +6,7 @@ import {
   type Project,
   type ProjectDomain,
   type ProjectSensitivity,
+  type ProjectStatus,
 } from "../api";
 import { projectTreeOrder } from "../lib";
 
@@ -28,6 +29,7 @@ export function NewProject({
   const [slugEdited, setSlugEdited] = useState(false);
   const [summary, setSummary] = useState("");
   const [parent, setParent] = useState("");
+  const [status, setStatus] = useState<ProjectStatus>("in_progress");
   const [domain, setDomain] = useState<ProjectDomain>("work");
   const [sensitivity, setSensitivity] = useState<ProjectSensitivity>("normal");
 
@@ -38,6 +40,7 @@ export function NewProject({
         name: name.trim(),
         summary: summary.trim() || undefined,
         parent: parent || undefined,
+        status,
         domain,
         sensitivity,
       }),
@@ -86,6 +89,15 @@ export function NewProject({
             {p.name}
           </option>
         ))}
+      </select>
+      <select
+        value={status}
+        title="Status: an idea or backlog project is tracked but not being worked"
+        onChange={(e) => setStatus(e.target.value as ProjectStatus)}
+      >
+        <option value="idea">idea</option>
+        <option value="backlog">backlog</option>
+        <option value="in_progress">in progress</option>
       </select>
       <select
         value={domain}

@@ -12,7 +12,8 @@ import (
 
 // listProjects serves the web UI, which is Tailscale-only and single-user, so
 // private projects are included (the UI marks them). ?domain= narrows to
-// life|school|work.
+// life|school|work; ?status= to one lifecycle status ("active" = in_progress
+// or blocked). Each row carries its item counts for the projects board.
 func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	domain := optStr(q, "domain")
@@ -27,7 +28,16 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 		writeDBError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dto.ToProjects(projects))
+	counts, err := s.Svc.ItemCountsByProject(r.Context())
+	if err != nil {
+		writeDBError(w, err)
+		return
+	}
+	out := dto.ToProjects(projects)
+	for i, p := range projects {
+		out[i].ItemCounts = counts[p.ID]
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +89,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	p, err := s.St.CreateProject(r.Context(), store.CreateProjectParams{
 		Slug:         req.Slug,
 		Name:         req.Name,
-		Status:       req.Status,
+		Status:       service.CanonicalProjectStatus(req.Status),
 		Summary:      req.Summary,
 		Instructions: req.Instructions,
 		Aliases:      req.Aliases,

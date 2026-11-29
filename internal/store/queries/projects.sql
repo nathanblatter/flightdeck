@@ -13,6 +13,8 @@ WHERE EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower(sqlc.arg('a
 ORDER BY slug;
 
 -- name: ListProjects :many
+-- status filters to one lifecycle status; 'active' is the alias for the live
+-- set (in_progress or blocked), kept so pre-lifecycle callers keep working.
 -- Archived projects are excluded unless asked for by name (status='archived').
 -- That exclusion is what makes archiving mean something: without it 'archived'
 -- is just a label and the project still clutters every orient read and picker.
@@ -20,12 +22,14 @@ ORDER BY slug;
 -- sensitivity='private' projects: cross-project surfaces (MCP list_projects,
 -- global context) pass false; resolvers and the single-user web UI pass true.
 SELECT * FROM projects
-WHERE (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'))
+WHERE (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')
+       OR (sqlc.narg('status') = 'active' AND status IN ('in_progress', 'blocked')))
   AND (sqlc.narg('status')::text IS NOT NULL OR status <> 'archived')
   AND (sqlc.narg('domain')::text IS NULL OR domain = sqlc.narg('domain'))
   AND (sqlc.arg('include_private')::bool OR sensitivity <> 'private')
 ORDER BY
-    CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 WHEN 'done' THEN 2 ELSE 3 END,
+    CASE status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 1 WHEN 'backlog' THEN 2
+                WHEN 'idea' THEN 3 WHEN 'paused' THEN 4 WHEN 'done' THEN 5 ELSE 6 END,
     updated_at DESC;
 
 -- name: CreateProject :one
@@ -33,7 +37,7 @@ INSERT INTO projects (slug, name, status, summary, instructions, repo_url, site_
 VALUES (
     $1,
     $2,
-    COALESCE(sqlc.narg('status')::text, 'active'),
+    COALESCE(sqlc.narg('status')::text, 'in_progress'),
     COALESCE(sqlc.narg('summary')::text, ''),
     COALESCE(sqlc.narg('instructions')::text, ''),
     sqlc.narg('repo_url'),

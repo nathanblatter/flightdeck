@@ -333,7 +333,7 @@ func verbosityOf(p *string) service.Verbosity {
 // --- tool I/O types ---
 
 type listProjectsIn struct {
-	Status    *string `json:"status,omitempty" jsonschema:"filter by status: active|paused|done|archived"`
+	Status    *string `json:"status,omitempty" jsonschema:"filter by status: idea|backlog|in_progress|blocked|paused|done|archived, or active (= in_progress or blocked). Absent = all but archived"`
 	Domain    *string `json:"domain,omitempty" jsonschema:"filter by domain: life|school|work (absent = all)"`
 	Verbosity *string `json:"verbosity,omitempty" jsonschema:"compact (default: slug, name, status, parent, aliases, first summary sentence) | full (every field incl. instructions)"`
 }
@@ -473,7 +473,7 @@ type updateSummaryIn struct {
 type createProjectIn struct {
 	Slug         string   `json:"slug" jsonschema:"unique short slug, e.g. finforge"`
 	Name         string   `json:"name" jsonschema:"display name"`
-	Status       *string  `json:"status,omitempty" jsonschema:"active|paused|done|archived (default active)"`
+	Status       *string  `json:"status,omitempty" jsonschema:"idea|backlog|in_progress|blocked|paused|done|archived (default in_progress). Use idea or backlog for a project that is not being built yet: it stays out of get_global_context and the agenda"`
 	Summary      *string  `json:"summary,omitempty" jsonschema:"one-paragraph current-state summary"`
 	Instructions *string  `json:"instructions,omitempty" jsonschema:"project-specific conventions agents should follow"`
 	Aliases      []string `json:"aliases,omitempty" jsonschema:"alternate names/repo-dir names so resolve_project can match this project from a path (e.g. Survivor50Draft)"`
@@ -487,7 +487,7 @@ type createProjectIn struct {
 type updateProjectIn struct {
 	Slug        string  `json:"slug" jsonschema:"project slug"`
 	Name        *string `json:"name,omitempty" jsonschema:"new display name"`
-	Status      *string `json:"status,omitempty" jsonschema:"active|paused|done|archived (pause a project idle ~2 weeks; set active when work resumes)"`
+	Status      *string `json:"status,omitempty" jsonschema:"idea|backlog|in_progress|blocked|paused|done|archived (pause a project idle ~2 weeks; set in_progress when work resumes). The move is logged as a status_change activity"`
 	Domain      *string `json:"domain,omitempty" jsonschema:"life|school|work"`
 	Sensitivity *string `json:"sensitivity,omitempty" jsonschema:"normal|private"`
 	RepoURL     *string `json:"repo_url,omitempty"`
@@ -538,7 +538,7 @@ type usageReportIn struct {
 func (h *handlers) register(s *mcpsdk.Server) {
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "list_projects",
-		Description: "List projects (slug, name, status, parent, first summary sentence), optionally filtered by status or domain (life|school|work). Private projects are omitted. To map your cwd or git remote to a slug use resolve_project; for a project's full summary and instructions use get_project_context. verbosity=full returns every field.",
+		Description: "List projects (slug, name, status, parent, first summary sentence), optionally filtered by lifecycle status (idea|backlog|in_progress|blocked|paused|done|archived) or domain (life|school|work). Private projects are omitted. To map your cwd or git remote to a slug use resolve_project; for a project's full summary and instructions use get_project_context. verbosity=full returns every field.",
 	}, h.listProjects)
 
 	addTool(h, s, &mcpsdk.Tool{
@@ -548,7 +548,7 @@ func (h *handlers) register(s *mcpsdk.Server) {
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "get_global_context",
-		Description: "Horizontal 'load the map' view across active projects: opens with the 7-day agenda (overdue + upcoming dated items), then each project's summary, counts and top items. Pass domain=life|school|work to load one part of the map. Private projects are omitted; name them with get_project_context.",
+		Description: "Horizontal 'load the map' view across live projects (in_progress or blocked; idea and backlog projects are left out, find them with list_projects status=idea): opens with the 7-day agenda (overdue + upcoming dated items), then each project's summary, counts and top items. Pass domain=life|school|work to load one part of the map. Private projects are omitted; name them with get_project_context.",
 	}, h.getGlobalContext)
 
 	addTool(h, s, &mcpsdk.Tool{
@@ -608,7 +608,7 @@ func (h *handlers) register(s *mcpsdk.Server) {
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "update_project",
-		Description: "Patch a project's fields: name, status (active|paused|done|archived), domain (life|school|work), sensitivity (normal|private), repo_url, site_url. Omitted fields are left unchanged. Summary and instructions have their own tools.",
+		Description: "Patch a project's fields: name, status (idea|backlog|in_progress|blocked|paused|done|archived), domain (life|school|work), sensitivity (normal|private), repo_url, site_url. Omitted fields are left unchanged. Summary and instructions have their own tools.",
 	}, h.updateProject)
 
 	addTool(h, s, &mcpsdk.Tool{
@@ -628,7 +628,7 @@ func (h *handlers) register(s *mcpsdk.Server) {
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "archive_project",
-		Description: "Archive a project: hides it from orient reads and the default UI while keeping all items and history. Reversible — set status back to active to restore. Use this for projects that are finished or abandoned rather than leaving them cluttering the active set.",
+		Description: "Archive a project: hides it from orient reads and the default UI while keeping all items and history. Reversible — set status back to in_progress to restore. Use this for projects that are finished or abandoned rather than leaving them cluttering the active set.",
 	}, h.archiveProject)
 
 	// Purging an archived project (the irreversible hard delete of its items and
@@ -1063,7 +1063,7 @@ func (h *handlers) createProject(ctx context.Context, _ *mcpsdk.CallToolRequest,
 	p, err := h.st.CreateProject(ctx, store.CreateProjectParams{
 		Slug:         in.Slug,
 		Name:         in.Name,
-		Status:       optStr(in.Status),
+		Status:       service.CanonicalProjectStatus(optStr(in.Status)),
 		Summary:      optStr(in.Summary),
 		Instructions: optStr(in.Instructions),
 		Aliases:      in.Aliases,

@@ -106,7 +106,7 @@ INSERT INTO projects (slug, name, status, summary, instructions, repo_url, site_
 VALUES (
     $1,
     $2,
-    COALESCE($3::text, 'active'),
+    COALESCE($3::text, 'in_progress'),
     COALESCE($4::text, ''),
     COALESCE($5::text, ''),
     $6,
@@ -370,12 +370,14 @@ func (q *Queries) ListChildProjects(ctx context.Context, parentSlug *string) ([]
 
 const listProjects = `-- name: ListProjects :many
 SELECT id, slug, name, status, summary, repo_url, site_url, created_at, updated_at, instructions, item_seq, aliases, parent_slug, domain, sensitivity FROM projects
-WHERE ($1::text IS NULL OR status = $1)
+WHERE ($1::text IS NULL OR status = $1
+       OR ($1 = 'active' AND status IN ('in_progress', 'blocked')))
   AND ($1::text IS NOT NULL OR status <> 'archived')
   AND ($2::text IS NULL OR domain = $2)
   AND ($3::bool OR sensitivity <> 'private')
 ORDER BY
-    CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 WHEN 'done' THEN 2 ELSE 3 END,
+    CASE status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 1 WHEN 'backlog' THEN 2
+                WHEN 'idea' THEN 3 WHEN 'paused' THEN 4 WHEN 'done' THEN 5 ELSE 6 END,
     updated_at DESC
 `
 
@@ -385,6 +387,8 @@ type ListProjectsParams struct {
 	IncludePrivate bool    `json:"include_private"`
 }
 
+// status filters to one lifecycle status; 'active' is the alias for the live
+// set (in_progress or blocked), kept so pre-lifecycle callers keep working.
 // Archived projects are excluded unless asked for by name (status='archived').
 // That exclusion is what makes archiving mean something: without it 'archived'
 // is just a label and the project still clutters every orient read and picker.
