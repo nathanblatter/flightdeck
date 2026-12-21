@@ -25,11 +25,7 @@ func ToItemLink(l store.ItemLink) ItemLink {
 }
 
 func ToItemLinks(ls []store.ItemLink) []ItemLink {
-	out := make([]ItemLink, len(ls))
-	for i, l := range ls {
-		out[i] = ToItemLink(l)
-	}
-	return out
+	return mapSlice(ls, ToItemLink)
 }
 
 // ItemRef grounds an item to where it lives in code (commit/file/pr/branch/url).
@@ -50,11 +46,7 @@ func ToItemRef(r store.ItemRef) ItemRef {
 }
 
 func ToItemRefs(rs []store.ItemRef) []ItemRef {
-	out := make([]ItemRef, len(rs))
-	for i, r := range rs {
-		out[i] = ToItemRef(r)
-	}
-	return out
+	return mapSlice(rs, ToItemRef)
 }
 
 // ItemWithProject is an item carrying its project slug, for cross-project views.
@@ -88,22 +80,16 @@ func TopOpenRowToItem(r store.ListTopOpenItemsPerProjectRow, maxBody int) Item {
 	}, maxBody)
 }
 
+// StaleInProgressToItem and UntriagedBugToItem reuse ReadyRowToItem: the three
+// queries select the same columns (i.*, p.slug AS project_slug), so sqlc
+// generates identical row structs and the conversion is checked at compile
+// time. If one query's columns change, the conversion stops compiling.
 func StaleInProgressToItem(r store.ListStaleInProgressRow) ItemWithProject {
-	return ItemWithProject{Item: ToItem(store.Item{
-		ID: r.ID, Ref: r.Ref, ProjectID: r.ProjectID, Type: r.Type, Title: r.Title, Body: r.Body,
-		Status: r.Status, Priority: r.Priority, Assignee: r.Assignee, Position: r.Position,
-		Source: r.Source, ExternalRef: r.ExternalRef, Tags: r.Tags, Metadata: r.Metadata,
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, ClosedAt: r.ClosedAt, DueAt: r.DueAt, Recur: r.Recur,
-	}), ProjectSlug: r.ProjectSlug}
+	return ReadyRowToItem(store.ListReadyItemsRow(r))
 }
 
 func UntriagedBugToItem(r store.ListUntriagedBugsRow) ItemWithProject {
-	return ItemWithProject{Item: ToItem(store.Item{
-		ID: r.ID, Ref: r.Ref, ProjectID: r.ProjectID, Type: r.Type, Title: r.Title, Body: r.Body,
-		Status: r.Status, Priority: r.Priority, Assignee: r.Assignee, Position: r.Position,
-		Source: r.Source, ExternalRef: r.ExternalRef, Tags: r.Tags, Metadata: r.Metadata,
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, ClosedAt: r.ClosedAt, DueAt: r.DueAt, Recur: r.Recur,
-	}), ProjectSlug: r.ProjectSlug}
+	return ReadyRowToItem(store.ListReadyItemsRow(r))
 }
 
 // Digest is a compact rollup of a project's recent activity since a timestamp:
@@ -166,11 +152,7 @@ func ToWebhook(w store.Webhook) Webhook {
 }
 
 func ToWebhooks(ws []store.Webhook) []Webhook {
-	out := make([]Webhook, len(ws))
-	for i, w := range ws {
-		out[i] = ToWebhook(w)
-	}
-	return out
+	return mapSlice(ws, ToWebhook)
 }
 
 // WebhookEvent is an outbox row — for operator visibility into delivery state
@@ -199,9 +181,5 @@ func ToWebhookEvent(e store.WebhookEvent) WebhookEvent {
 }
 
 func ToWebhookEvents(es []store.WebhookEvent) []WebhookEvent {
-	out := make([]WebhookEvent, len(es))
-	for i, e := range es {
-		out[i] = ToWebhookEvent(e)
-	}
-	return out
+	return mapSlice(es, ToWebhookEvent)
 }

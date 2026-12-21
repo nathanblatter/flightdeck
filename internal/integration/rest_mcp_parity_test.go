@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -314,5 +315,57 @@ func TestMCPCreateItemAndBatchAgree(t *testing.T) {
 		if msg := errText(tool, a); msg != `project "ghost" not found` {
 			t.Fatalf("%s unknown project: %q", tool, msg)
 		}
+	}
+}
+
+// The stale view's two item lists and next_action render an item identically
+// (they share one row conversion): same fields, project slug attached.
+func TestStaleAndNextActionRenderItemsAlike(t *testing.T) {
+	st, svc := setup(t)
+	ctx := context.Background()
+	p := mkProject(t, st, "alpha")
+	due := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second)
+	wip := mkItem(t, svc, store.CreateItemParams{
+		ProjectID: p.ID, Title: "wip", Body: ptr("body"), Status: ptr("in_progress"), Priority: ptr("high"),
+		Tags: []string{"x"}, DueAt: &due, Recur: ptr("P1W"),
+	}, "t")
+	bug := mkItem(t, svc, store.CreateItemParams{
+		ProjectID: p.ID, Type: ptr("bug"), Title: "bug", Status: ptr("backlog"), Source: ptr("bug_reporter"),
+	}, "t")
+
+	cutoff := time.Now().Add(time.Hour)
+	stale, err := svc.Stale(ctx, cutoff, cutoff)
+	if err != nil {
+		t.Fatalf("stale: %v", err)
+	}
+	next, err := svc.NextAction(ctx, "alpha", 10)
+	if err != nil {
+		t.Fatalf("next action: %v", err)
+	}
+	if len(stale.StaleInProgress) != 1 || len(stale.UntriagedBugs) != 1 || len(next.Items) != 2 {
+		t.Fatalf("want 1 stale in-progress, 1 untriaged bug, 2 ready; got %d, %d, %d",
+			len(stale.StaleInProgress), len(stale.UntriagedBugs), len(next.Items))
+	}
+	render := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		return string(b)
+	}
+	ready := map[string]string{}
+	for _, it := range next.Items {
+		ready[it.ID] = render(it)
+	}
+	got := stale.StaleInProgress[0]
+	if got.ID != wip.ID.String() || got.ProjectSlug != "alpha" || got.Ref != wip.Ref || got.Body != "body" ||
+		got.DueAt == nil || !got.DueAt.Equal(due) || got.Recur == nil || *got.Recur != "P1W" || len(got.Tags) != 1 {
+		t.Fatalf("stale in-progress item lost fields: %s", render(got))
+	}
+	if render(got) != ready[wip.ID.String()] {
+		t.Fatalf("stale in-progress renders differently from next_action:\n%s\n%s", render(got), ready[wip.ID.String()])
+	}
+	if b := stale.UntriagedBugs[0]; b.ID != bug.ID.String() || render(b) != ready[bug.ID.String()] {
+		t.Fatalf("untriaged bug renders differently from next_action:\n%s\n%s", render(b), ready[bug.ID.String()])
 	}
 }
