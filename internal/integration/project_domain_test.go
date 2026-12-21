@@ -37,7 +37,7 @@ func TestProjectDomainDefaultsAndUpdate(t *testing.T) {
 	if _, err := st.UpdateProject(ctx, store.UpdateProjectParams{Slug: "plain", Sensitivity: &bad}); err == nil {
 		t.Fatal("CHECK constraint let an invalid sensitivity through")
 	}
-	if err := service.ValidateProjectTags(nil, strp("home"), nil); err == nil {
+	if err := service.ValidateProjectTags(nil, ptr("home"), nil); err == nil {
 		t.Fatal("ValidateProjectTags accepted domain=home")
 	}
 }
@@ -48,13 +48,13 @@ func TestPrivateProjectHiddenUnlessNamed(t *testing.T) {
 	st, svc := setup(t)
 	ctx := context.Background()
 	pub := mkProject(t, st, "public")
-	priv, err := st.CreateProject(ctx, store.CreateProjectParams{Slug: "secret", Name: "secret", Sensitivity: strp("private")})
+	priv, err := st.CreateProject(ctx, store.CreateProjectParams{Slug: "secret", Name: "secret", Sensitivity: ptr("private")})
 	if err != nil {
 		t.Fatalf("create private: %v", err)
 	}
-	mkItem(t, svc, store.CreateItemParams{ProjectID: pub.ID, Title: "public zebra migration", Status: strp("in_progress")}, "t")
-	privItem := mkItem(t, svc, store.CreateItemParams{ProjectID: priv.ID, Title: "secret zebra migration", Status: strp("in_progress"), Type: strp("bug")}, "t")
-	if _, err := svc.LogActivity(ctx, store.CreateActivityParams{ProjectID: priv.ID, Kind: strp("decision"), Body: strp("zebra decision in the secret project")}); err != nil {
+	mkItem(t, svc, store.CreateItemParams{ProjectID: pub.ID, Title: "public zebra migration", Status: ptr("in_progress")}, "t")
+	privItem := mkItem(t, svc, store.CreateItemParams{ProjectID: priv.ID, Title: "secret zebra migration", Status: ptr("in_progress"), Type: ptr("bug")}, "t")
+	if _, err := svc.LogActivity(ctx, store.CreateActivityParams{ProjectID: priv.ID, Kind: ptr("decision"), Body: ptr("zebra decision in the secret project")}); err != nil {
 		t.Fatalf("log: %v", err)
 	}
 	if _, err := st.Pool.Exec(ctx, `UPDATE items SET updated_at = now() - interval '30 days', status = 'backlog', type = 'bug', created_at = now() - interval '30 days'`); err != nil {
@@ -212,7 +212,7 @@ func TestGlobalContextDomainFilter(t *testing.T) {
 	st, svc := setup(t)
 	ctx := context.Background()
 	for slug, dom := range map[string]string{"job": "work", "class": "school", "car": "life", "repo": "work"} {
-		if _, err := st.CreateProject(ctx, store.CreateProjectParams{Slug: slug, Name: slug, Domain: strp(dom)}); err != nil {
+		if _, err := st.CreateProject(ctx, store.CreateProjectParams{Slug: slug, Name: slug, Domain: ptr(dom)}); err != nil {
 			t.Fatalf("create %s: %v", slug, err)
 		}
 	}
@@ -236,7 +236,7 @@ func TestGlobalContextDomainFilter(t *testing.T) {
 	if got := slugs("life"); len(got) != 1 || got[0] != "car" {
 		t.Fatalf("life = %v", got)
 	}
-	if _, err := st.ListProjects(ctx, store.ListProjectsParams{Domain: strp("school")}); err != nil {
+	if _, err := st.ListProjects(ctx, store.ListProjectsParams{Domain: ptr("school")}); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(mcp.NewHandler(st, svc, "test", nil))

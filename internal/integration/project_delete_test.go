@@ -19,7 +19,7 @@ func TestArchiveHidesProject(t *testing.T) {
 	st, svc := setup(t)
 	ctx := context.Background()
 	p := mkProject(t, st, "archive-me")
-	mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "keep me", Type: strp("task")}, "test")
+	mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "keep me", Type: ptr("task")}, "test")
 
 	if err := svc.ArchiveProject(ctx, p.Slug); err != nil {
 		t.Fatalf("archive: %v", err)
@@ -56,8 +56,8 @@ func TestArchiveHidesItemsFromBoard(t *testing.T) {
 	ctx := context.Background()
 	archivedP := mkProject(t, st, "archived-proj")
 	liveP := mkProject(t, st, "live-proj")
-	hidden := mkItem(t, svc, store.CreateItemParams{ProjectID: archivedP.ID, Title: "hidden", Type: strp("task")}, "test")
-	shown := mkItem(t, svc, store.CreateItemParams{ProjectID: liveP.ID, Title: "shown", Type: strp("task")}, "test")
+	hidden := mkItem(t, svc, store.CreateItemParams{ProjectID: archivedP.ID, Title: "hidden", Type: ptr("task")}, "test")
+	shown := mkItem(t, svc, store.CreateItemParams{ProjectID: liveP.ID, Title: "shown", Type: ptr("task")}, "test")
 
 	if err := svc.ArchiveProject(ctx, archivedP.Slug); err != nil {
 		t.Fatalf("archive: %v", err)
@@ -137,13 +137,13 @@ func TestPurgeCascades(t *testing.T) {
 	p := mkProject(t, st, "purge-me")
 	keep := mkProject(t, st, "keep-me")
 
-	item := mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "doomed", Type: strp("task")}, "test")
+	item := mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "doomed", Type: ptr("task")}, "test")
 	if _, err := svc.LogActivity(ctx, store.CreateActivityParams{
-		ProjectID: p.ID, Kind: strp("decision"), Actor: strp("test"), Body: strp("why"),
+		ProjectID: p.ID, Kind: ptr("decision"), Actor: ptr("test"), Body: ptr("why"),
 	}); err != nil {
 		t.Fatalf("log activity: %v", err)
 	}
-	survivor := mkItem(t, svc, store.CreateItemParams{ProjectID: keep.ID, Title: "survivor", Type: strp("task")}, "test")
+	survivor := mkItem(t, svc, store.CreateItemParams{ProjectID: keep.ID, Title: "survivor", Type: ptr("task")}, "test")
 
 	if err := svc.ArchiveProject(ctx, p.Slug); err != nil {
 		t.Fatalf("archive: %v", err)
@@ -175,5 +175,3 @@ func TestPurgeCascades(t *testing.T) {
 		t.Error("purge deleted an item belonging to another project")
 	}
 }
-
-func strp(s string) *string { return &s }

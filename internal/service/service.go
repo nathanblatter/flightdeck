@@ -66,12 +66,6 @@ func New(st *store.Store) *Service {
 // Hub exposes the live-event bus so the HTTP layer can serve SSE subscribers.
 func (s *Service) Hub() *Hub { return s.hub }
 
-func projectUUID(id uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: id, Valid: true} }
-
-func itemUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
-}
-
 func strptr(s string) *string { return &s }
 
 // CreateItem inserts an item and appends a `created` activity in one tx. When an
@@ -129,7 +123,7 @@ func (s *Service) createItemTx(ctx context.Context, q *store.Queries, p store.Cr
 	}
 	_, err = q.CreateActivity(ctx, store.CreateActivityParams{
 		ProjectID: item.ProjectID,
-		ItemID:    itemUUID(item.ID),
+		ItemID:    store.PgUUID(item.ID),
 		Kind:      strptr("created"),
 		Actor:     strptr(actor),
 		Body:      strptr(fmt.Sprintf("created %s: %s", item.Type, item.Title)),
@@ -176,19 +170,7 @@ func (s *Service) UpdateItemResult(ctx context.Context, p store.UpdateItemParams
 			return err
 		}
 		if p.Status != nil && *p.Status != prev.Status {
-			_, err = q.CreateActivity(ctx, store.CreateActivityParams{
-				ProjectID: w.Item.ProjectID,
-				ItemID:    itemUUID(w.Item.ID),
-				Kind:      strptr("status_change"),
-				Actor:     strptr(actor),
-				Body:      strptr(fmt.Sprintf("%s → %s", prev.Status, w.Item.Status)),
-			})
-			if err != nil {
-				return err
-			}
-			if err := s.enqueue(ctx, q, w.Item.ProjectID, "item.status_changed", map[string]any{
-				"item": dto.ToItem(w.Item), "from": prev.Status, "to": w.Item.Status,
-			}); err != nil {
+			if err := s.logStatusChange(ctx, q, prev, w.Item, actor); err != nil {
 				return err
 			}
 		}
@@ -202,6 +184,25 @@ func (s *Service) UpdateItemResult(ctx context.Context, p store.UpdateItemParams
 		s.cache.clear()
 	}
 	return w, err
+}
+
+// logStatusChange records an item's status move on the caller's transaction:
+// a `status_change` activity (from → to) by actor, and an item.status_changed
+// event for webhooks and the live UI. Every path that moves an item's status
+// goes through it, which is what keeps the activity log trustworthy.
+func (s *Service) logStatusChange(ctx context.Context, q *store.Queries, prev, next store.Item, actor string) error {
+	if _, err := q.CreateActivity(ctx, store.CreateActivityParams{
+		ProjectID: next.ProjectID,
+		ItemID:    store.PgUUID(next.ID),
+		Kind:      strptr("status_change"),
+		Actor:     strptr(actor),
+		Body:      strptr(fmt.Sprintf("%s → %s", prev.Status, next.Status)),
+	}); err != nil {
+		return err
+	}
+	return s.enqueue(ctx, q, next.ProjectID, "item.status_changed", map[string]any{
+		"item": dto.ToItem(next), "from": prev.Status, "to": next.Status,
+	})
 }
 
 // LogActivity appends a free-form activity row (decision/progress/comment) and
@@ -227,21 +228,30 @@ func (s *Service) LogActivity(ctx context.Context, p store.CreateActivityParams)
 // reads run in parallel, and the result is briefly cached (cleared on any write).
 func (s *Service) ProjectContext(ctx context.Context, slug string, v Verbosity) (dto.ProjectContext, error) {
 	key := "proj:" + slug + ":" + string(v)
-	if cached, ok := s.cache.get(key); ok {
-		return cached.(dto.ProjectContext), nil
-	}
-	// Collapse concurrent identical orients (common when several agents start on
-	// the same project at once) into one build; the rest share the result.
-	res, err, _ := s.sf.Do(key, func() (any, error) {
-		if cached, ok := s.cache.get(key); ok { // won a race while queued
-			return cached.(dto.ProjectContext), nil
-		}
+	return cachedOrient(s, key, func() (dto.ProjectContext, error) {
 		return s.buildProjectContext(ctx, slug, v, key)
 	})
-	if err != nil {
-		return dto.ProjectContext{}, err
+}
+
+// cachedOrient serves an orient bundle from the short-lived cache, and on a
+// miss collapses concurrent identical orients (common when several agents
+// start on the same project at once) into one build; the rest share the
+// result. build stores its bundle in the cache under key.
+func cachedOrient[T any](s *Service, key string, build func() (T, error)) (T, error) {
+	if cached, ok := s.cache.get(key); ok {
+		return cached.(T), nil
 	}
-	return res.(dto.ProjectContext), nil
+	res, err, _ := s.sf.Do(key, func() (any, error) {
+		if cached, ok := s.cache.get(key); ok { // won a race while queued
+			return cached.(T), nil
+		}
+		return build()
+	})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return res.(T), nil
 }
 
 func (s *Service) buildProjectContext(ctx context.Context, slug string, v Verbosity, key string) (dto.ProjectContext, error) {
@@ -249,7 +259,7 @@ func (s *Service) buildProjectContext(ctx context.Context, slug string, v Verbos
 	if err != nil {
 		return dto.ProjectContext{}, err
 	}
-	itemMax, actMax := bodyLimits(v)
+	itemMax, actMax := BodyLimits(v)
 	refMax := referenceBodyLimit(v)
 	openLimit, recentLimit := int32(50), int32(15)
 	if v == VerbosityCompact {
@@ -411,19 +421,9 @@ func plural(n int, noun string) string {
 // actor-based default decides that silently.
 func (s *Service) GlobalContext(ctx context.Context, v Verbosity, domain string) (dto.GlobalContext, error) {
 	key := "global:" + string(v) + ":" + domain
-	if cached, ok := s.cache.get(key); ok {
-		return cached.(dto.GlobalContext), nil
-	}
-	res, err, _ := s.sf.Do(key, func() (any, error) {
-		if cached, ok := s.cache.get(key); ok {
-			return cached.(dto.GlobalContext), nil
-		}
+	return cachedOrient(s, key, func() (dto.GlobalContext, error) {
 		return s.buildGlobalContext(ctx, v, domain, key)
 	})
-	if err != nil {
-		return dto.GlobalContext{}, err
-	}
-	return res.(dto.GlobalContext), nil
 }
 
 func (s *Service) buildGlobalContext(ctx context.Context, v Verbosity, domain string, key string) (dto.GlobalContext, error) {
@@ -438,7 +438,7 @@ func (s *Service) buildGlobalContext(ctx context.Context, v Verbosity, domain st
 	if err != nil {
 		return dto.GlobalContext{}, err
 	}
-	counts, err := s.countsByProject(ctx)
+	counts, err := s.ItemCountsByProject(ctx)
 	if err != nil {
 		return dto.GlobalContext{}, err
 	}
@@ -477,14 +477,10 @@ func (s *Service) buildGlobalContext(ctx context.Context, v Verbosity, domain st
 	return out, nil
 }
 
-// countsByProject returns per-project status→count maps for non-deleted items.
 // ItemCountsByProject returns item counts per status for every project
-// (reference items excluded) — the numbers on a project board card.
+// (non-deleted items, reference items excluded) — the numbers on a project
+// board card and in the global context.
 func (s *Service) ItemCountsByProject(ctx context.Context) (map[uuid.UUID]map[string]int, error) {
-	return s.countsByProject(ctx)
-}
-
-func (s *Service) countsByProject(ctx context.Context) (map[uuid.UUID]map[string]int, error) {
 	rows, err := s.St.CountItemsByStatus(ctx)
 	if err != nil {
 		return nil, err

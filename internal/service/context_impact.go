@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"flightdeck/internal/store"
@@ -69,7 +68,7 @@ func (s *Service) RecordContextImpact(ctx context.Context, input ContextImpactIn
 
 	var itemRef *string
 	if input.Item != nil {
-		item, err := s.contextImpactItem(ctx, *input.Item)
+		item, err := s.ItemByRef(ctx, *input.Item)
 		if err != nil {
 			return store.ContextImpactEvent{}, false, err
 		}
@@ -133,13 +132,6 @@ func contextImpactFingerprint(input ContextImpactInput) (string, error) {
 	}
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:]), nil
-}
-
-func (s *Service) contextImpactItem(ctx context.Context, ref string) (store.Item, error) {
-	if id, err := uuid.Parse(ref); err == nil {
-		return s.St.GetItem(ctx, id)
-	}
-	return s.St.GetItemByRef(ctx, ref)
 }
 
 func normalizeContextImpact(input ContextImpactInput) ContextImpactInput {

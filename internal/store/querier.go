@@ -88,7 +88,6 @@ type Querier interface {
 	GetItemForSync(ctx context.Context, id uuid.UUID) (Item, error)
 	GetProjectByID(ctx context.Context, id uuid.UUID) (Project, error)
 	GetProjectBySlug(ctx context.Context, slug string) (Project, error)
-	GetProjectShare(ctx context.Context, id uuid.UUID) (ProjectShare, error)
 	GetSetting(ctx context.Context, key string) (Setting, error)
 	GetShareState(ctx context.Context, arg GetShareStateParams) (ProjectShareState, error)
 	// Upsert so marking a row 'failed' and later embedding it (or vice versa in a
@@ -168,16 +167,13 @@ type Querier interface {
 	// not live (idea, backlog, paused...), are included only when asked for by
 	// project_id.
 	ListReadyItems(ctx context.Context, arg ListReadyItemsParams) ([]ListReadyItemsRow, error)
-	ListRecentActivityByProject(ctx context.Context, arg ListRecentActivityByProjectParams) ([]Activity, error)
 	ListRecentDecisionsByProject(ctx context.Context, arg ListRecentDecisionsByProjectParams) ([]Activity, error)
 	// The project's durable facts (type=reference) for the orient bundle, in the
 	// order the kanban shows them. Status is ignored: a fact is a fact wherever
 	// its card sits.
 	ListReferenceItemsByProject(ctx context.Context, arg ListReferenceItemsByProjectParams) ([]Item, error)
 	ListRejectedByProject(ctx context.Context, arg ListRejectedByProjectParams) ([]Activity, error)
-	ListSettings(ctx context.Context) ([]Setting, error)
 	ListShareStateHashes(ctx context.Context, shareID uuid.UUID) ([]ListShareStateHashesRow, error)
-	ListSharesForProject(ctx context.Context, projectID uuid.UUID) ([]ProjectShare, error)
 	// in_progress items whose last update is older than the cutoff. Private
 	// projects are skipped: this is a cross-project view with no slug named.
 	ListStaleInProgress(ctx context.Context, updatedAt time.Time) ([]ListStaleInProgressRow, error)

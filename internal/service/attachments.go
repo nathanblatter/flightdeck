@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"flightdeck/internal/blob"
+	"flightdeck/internal/dto"
 	"flightdeck/internal/store"
 )
 
@@ -85,6 +86,31 @@ func (s *Service) AddAttachment(ctx context.Context, itemID uuid.UUID, filename,
 // ListAttachments returns an item's attachment metadata.
 func (s *Service) ListAttachments(ctx context.Context, itemID uuid.UUID) ([]store.Attachment, error) {
 	return s.St.ListAttachmentsForItem(ctx, itemID)
+}
+
+// ItemByRef fetches an item by whichever handle the caller has: its UUID or
+// its short ref (e.g. finforge-42).
+func (s *Service) ItemByRef(ctx context.Context, ref string) (store.Item, error) {
+	if id, err := uuid.Parse(ref); err == nil {
+		return s.St.GetItem(ctx, id)
+	}
+	return s.St.GetItemByRef(ctx, ref)
+}
+
+// ItemDetail renders a single item the way GET /items/{id} and the get_item
+// tool return it: the item plus its attachments as their object-store
+// reference (bucket/object_key) and the key-authed API URL, so a reader knows
+// where to fetch each image. A failed attachment lookup leaves them off.
+func (s *Service) ItemDetail(ctx context.Context, item store.Item) dto.Item {
+	out := dto.ToItem(item)
+	if atts, err := s.ListAttachments(ctx, item.ID); err == nil && len(atts) > 0 {
+		bucket := ""
+		if s.blob != nil {
+			bucket = s.blob.Bucket()
+		}
+		out.Attachments = dto.ToAttachments(atts, bucket)
+	}
+	return out
 }
 
 // OpenAttachment returns the metadata row plus a reader over the blob bytes.

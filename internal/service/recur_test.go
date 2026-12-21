@@ -98,3 +98,27 @@ func TestRecurParam(t *testing.T) {
 		t.Errorf("P0Y: want error")
 	}
 }
+
+func TestDueParam(t *testing.T) {
+	if v, clear, err := DueParam(nil); v != nil || clear || err != nil {
+		t.Fatalf("absent: got %v %v %v, want keep", v, clear, err)
+	}
+	empty := ""
+	if v, clear, err := DueParam(&empty); v != nil || !clear || err != nil {
+		t.Fatalf("empty: got %v %v %v, want clear", v, clear, err)
+	}
+	// Whitespace is not the clear signal: ParseDue reads it as no date, so the
+	// write keeps what is stored.
+	blank := "  "
+	if v, clear, err := DueParam(&blank); v != nil || clear || err != nil {
+		t.Fatalf("blank: got %v %v %v, want keep", v, clear, err)
+	}
+	day := "2026-11-28"
+	if v, clear, err := DueParam(&day); v == nil || clear || err != nil {
+		t.Fatalf("date: got %v %v %v, want a value", v, clear, err)
+	}
+	bad := "next tuesday"
+	if v, clear, err := DueParam(&bad); v != nil || clear || err == nil {
+		t.Fatalf("bad: got %v %v %v, want an error", v, clear, err)
+	}
+}

@@ -308,6 +308,19 @@ func (h *handlers) resolveProject(ctx context.Context, slug string) (uuid.UUID, 
 	return p.ID, nil
 }
 
+// optProject resolves an optional project-slug filter; absent or empty means
+// no filter.
+func (h *handlers) optProject(ctx context.Context, slug *string) (pgtype.UUID, error) {
+	if slug == nil || *slug == "" {
+		return pgtype.UUID{}, nil
+	}
+	id, err := h.resolveProject(ctx, *slug)
+	if err != nil {
+		return pgtype.UUID{}, err
+	}
+	return store.PgUUID(id), nil
+}
+
 // resolveItemRef accepts either an item UUID or a short handle (e.g. "finforge-42")
 // and returns the item's UUID — so an agent can pass whichever it has on hand.
 func (h *handlers) resolveItemRef(ctx context.Context, ref string) (uuid.UUID, error) {
@@ -730,13 +743,9 @@ func (h *handlers) getGlobalContext(ctx context.Context, _ *mcpsdk.CallToolReque
 }
 
 func (h *handlers) search(ctx context.Context, _ *mcpsdk.CallToolRequest, in searchIn) (dto.SearchResults, error) {
-	var projectID pgtype.UUID
-	if in.Project != nil && *in.Project != "" {
-		id, err := h.resolveProject(ctx, *in.Project)
-		if err != nil {
-			return dto.SearchResults{}, err
-		}
-		projectID = pgtype.UUID{Bytes: id, Valid: true}
+	projectID, err := h.optProject(ctx, in.Project)
+	if err != nil {
+		return dto.SearchResults{}, err
 	}
 	var lim *int32
 	if in.Limit != nil && *in.Limit > 0 {
@@ -756,13 +765,9 @@ func (h *handlers) search(ctx context.Context, _ *mcpsdk.CallToolRequest, in sea
 }
 
 func (h *handlers) listItems(ctx context.Context, _ *mcpsdk.CallToolRequest, in listItemsIn) (dto.ItemsPage, error) {
-	var projectID pgtype.UUID
-	if in.Project != nil && *in.Project != "" {
-		id, err := h.resolveProject(ctx, *in.Project)
-		if err != nil {
-			return dto.ItemsPage{}, err
-		}
-		projectID = pgtype.UUID{Bytes: id, Valid: true}
+	projectID, err := h.optProject(ctx, in.Project)
+	if err != nil {
+		return dto.ItemsPage{}, err
 	}
 	var since *time.Time
 	if in.UpdatedSince != nil && *in.UpdatedSince != "" {
@@ -828,55 +833,54 @@ func (h *handlers) getItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in ge
 	if err != nil {
 		return dto.Item{}, err
 	}
-	out := dto.ToItem(item)
-	// Surface screenshots as their MinIO reference (bucket/object_key) plus the
-	// key-authed API URL, so an agent knows where to fetch the image.
-	if atts, err := h.svc.ListAttachments(ctx, item.ID); err == nil && len(atts) > 0 {
-		bucket := ""
-		if b := h.svc.Blob(); b != nil {
-			bucket = b.Bucket()
-		}
-		out.Attachments = dto.ToAttachments(atts, bucket)
-	}
-	return out, nil
+	return h.svc.ItemDetail(ctx, item), nil
 }
 
 func (h *handlers) createItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in createItemIn) (dto.Item, error) {
-	if err := service.ValidateItemFields(in.Type, in.Status, in.Priority); err != nil {
+	p, err := h.createItemParams(ctx, in)
+	if err != nil {
 		return dto.Item{}, err
+	}
+	item, err := h.svc.CreateItem(ctx, p, auth.Actor(ctx))
+	if err != nil {
+		return dto.Item{}, err
+	}
+	return dto.ToItem(item), nil
+}
+
+// createItemParams validates one create_item input and turns it into the
+// store params (source "agent"); create_item and create_items both use it.
+func (h *handlers) createItemParams(ctx context.Context, in createItemIn) (store.CreateItemParams, error) {
+	if err := service.ValidateItemFields(in.Type, in.Status, in.Priority); err != nil {
+		return store.CreateItemParams{}, err
 	}
 	recur, err := service.CreateRecurParam(in.Recur)
 	if err != nil {
-		return dto.Item{}, err
+		return store.CreateItemParams{}, err
 	}
 	projectID, err := h.resolveProject(ctx, in.Project)
 	if err != nil {
-		return dto.Item{}, err
+		return store.CreateItemParams{}, err
 	}
 	dueAt, err := service.ParseDue(deref(in.DueAt))
 	if err != nil {
-		return dto.Item{}, err
+		return store.CreateItemParams{}, err
 	}
-	source := "agent"
-	item, err := h.svc.CreateItem(ctx, store.CreateItemParams{
+	return store.CreateItemParams{
 		ProjectID:          projectID,
 		Type:               optStr(in.Type),
 		Title:              in.Title,
 		Body:               optStr(in.Body),
 		Priority:           optStr(in.Priority),
 		Status:             optStr(in.Status),
-		Source:             &source,
+		Source:             ptr("agent"),
 		Tags:               in.Tags,
 		Metadata:           metaJSON(in.Metadata),
 		IdempotencyKey:     optStr(in.IdempotencyKey),
 		AcceptanceCriteria: criteriaJSON(in.AcceptanceCriteria),
 		DueAt:              dueAt,
 		Recur:              recur,
-	}, auth.Actor(ctx))
-	if err != nil {
-		return dto.Item{}, err
-	}
-	return dto.ToItem(item), nil
+	}, nil
 }
 
 func (h *handlers) createItems(ctx context.Context, _ *mcpsdk.CallToolRequest, in createItemsIn) (createItemsOut, error) {
@@ -884,38 +888,12 @@ func (h *handlers) createItems(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 		return createItemsOut{}, fmt.Errorf("items is required")
 	}
 	params := make([]store.CreateItemParams, 0, len(in.Items))
-	source := "agent"
 	for _, it := range in.Items {
-		if err := service.ValidateItemFields(it.Type, it.Status, it.Priority); err != nil {
-			return createItemsOut{}, err
-		}
-		recur, err := service.CreateRecurParam(it.Recur)
+		p, err := h.createItemParams(ctx, it)
 		if err != nil {
 			return createItemsOut{}, err
 		}
-		projectID, err := h.resolveProject(ctx, it.Project)
-		if err != nil {
-			return createItemsOut{}, err
-		}
-		dueAt, err := service.ParseDue(deref(it.DueAt))
-		if err != nil {
-			return createItemsOut{}, err
-		}
-		params = append(params, store.CreateItemParams{
-			ProjectID:          projectID,
-			Type:               optStr(it.Type),
-			Title:              it.Title,
-			Body:               optStr(it.Body),
-			Priority:           optStr(it.Priority),
-			Status:             optStr(it.Status),
-			Source:             &source,
-			Tags:               it.Tags,
-			Metadata:           metaJSON(it.Metadata),
-			IdempotencyKey:     optStr(it.IdempotencyKey),
-			AcceptanceCriteria: criteriaJSON(it.AcceptanceCriteria),
-			DueAt:              dueAt,
-			Recur:              recur,
-		})
+		params = append(params, p)
 	}
 	created, err := h.svc.BulkCreateItems(ctx, params, auth.Actor(ctx))
 	if err != nil {
@@ -942,14 +920,9 @@ func (h *handlers) updateItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		expectedVersion = &v
 	}
 	// due_at: absent leaves it, "" clears it, a value replaces it.
-	var dueAt *time.Time
-	clearDue := false
-	if in.DueAt != nil {
-		if *in.DueAt == "" {
-			clearDue = true
-		} else if dueAt, err = service.ParseDue(*in.DueAt); err != nil {
-			return dto.Item{}, err
-		}
+	dueAt, clearDue, err := service.DueParam(in.DueAt)
+	if err != nil {
+		return dto.Item{}, err
 	}
 	w, err := h.svc.UpdateItemResult(ctx, store.UpdateItemParams{
 		ID:       id,
@@ -995,7 +968,7 @@ func (h *handlers) logActivity(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 		if err != nil {
 			return dto.Activity{}, err
 		}
-		itemID = pgtype.UUID{Bytes: id, Valid: true}
+		itemID = store.PgUUID(id)
 	}
 	actor := auth.Actor(ctx)
 	row, err := h.svc.LogActivity(ctx, store.CreateActivityParams{

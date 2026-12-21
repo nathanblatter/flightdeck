@@ -88,17 +88,6 @@ func (r Recur) Next(base time.Time) time.Time {
 	return base
 }
 
-// ValidateRecur checks an optional recur rule on a write. nil is skipped. An
-// empty string is allowed on update (it clears the rule) — callers turn that
-// into ClearRecur before reaching here, so a non-nil empty value is rejected.
-func ValidateRecur(recur *string) error {
-	if recur == nil {
-		return nil
-	}
-	_, err := ParseRecur(*recur)
-	return err
-}
-
 // RecurParam normalises a caller-supplied recur value into UpdateItem's
 // three-way convention: absent keeps, empty string clears, a value replaces it
 // (canonicalised, e.g. "p1y" → "P1Y"). It validates the value.
@@ -207,7 +196,7 @@ func (s *Service) spawnRecurrence(ctx context.Context, q *store.Queries, pred st
 	}
 	if _, err := q.CreateActivity(ctx, store.CreateActivityParams{
 		ProjectID: succ.ProjectID,
-		ItemID:    itemUUID(succ.ID),
+		ItemID:    store.PgUUID(succ.ID),
 		Kind:      strptr("comment"),
 		Actor:     strptr(actor),
 		Body:      strptr(fmt.Sprintf("recurrence of %s", pred.Ref)),

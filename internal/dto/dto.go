@@ -68,12 +68,18 @@ func ToProject(p store.Project) Project {
 	}
 }
 
-func ToProjects(ps []store.Project) []Project {
-	out := make([]Project, len(ps))
-	for i, p := range ps {
-		out[i] = ToProject(p)
+// mapSlice converts a slice element by element. The result is never nil, so
+// an empty list encodes as [] rather than null.
+func mapSlice[T, U any](in []T, f func(T) U) []U {
+	out := make([]U, len(in))
+	for i, v := range in {
+		out[i] = f(v)
 	}
 	return out
+}
+
+func ToProjects(ps []store.Project) []Project {
+	return mapSlice(ps, ToProject)
 }
 
 type Item struct {
@@ -175,11 +181,7 @@ func ToItemTrunc(i store.Item, maxBody int) Item {
 func ToItems(items []store.Item) []Item { return ToItemsTrunc(items, 0) }
 
 func ToItemsTrunc(items []store.Item, maxBody int) []Item {
-	out := make([]Item, len(items))
-	for i, it := range items {
-		out[i] = ToItemTrunc(it, maxBody)
-	}
-	return out
+	return mapSlice(items, func(it store.Item) Item { return ToItemTrunc(it, maxBody) })
 }
 
 // Compact marks the item for lean serialization (see Item.compact).
@@ -346,9 +348,7 @@ func ToActivitiesTrunc(as []store.Activity, maxBody int) []Activity {
 	return out
 }
 
-// ToSearchItems converts ranked item search rows into Item DTOs.
-func ToSearchItems(rows []store.SearchItemsRow) []Item { return ToSearchItemsTrunc(rows, 0) }
-
+// ToSearchItemsTrunc converts ranked item search rows into Item DTOs.
 func ToSearchItemsTrunc(rows []store.SearchItemsRow, maxBody int) []Item {
 	out := make([]Item, len(rows))
 	for i, r := range rows {
@@ -406,10 +406,6 @@ func ToFuzzyItemsTrunc(rows []store.SearchItemsFuzzyRow, maxBody int) []Item {
 		}, maxBody)
 	}
 	return out
-}
-
-func ToSearchActivities(rows []store.SearchActivityRow) []Activity {
-	return ToSearchActivitiesTrunc(rows, 0)
 }
 
 func ToSearchActivitiesTrunc(rows []store.SearchActivityRow, maxBody int) []Activity {
@@ -580,11 +576,7 @@ func ToContextImpactEvent(event store.ContextImpactEvent) ContextImpactEvent {
 }
 
 func ToContextImpactEvents(events []store.ContextImpactEvent) []ContextImpactEvent {
-	out := make([]ContextImpactEvent, len(events))
-	for i, event := range events {
-		out[i] = ToContextImpactEvent(event)
-	}
-	return out
+	return mapSlice(events, ToContextImpactEvent)
 }
 
 // ItemsPage is a paginated slice of items. NextOffset is non-nil when more rows

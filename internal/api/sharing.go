@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/google/uuid"
-
 	"flightdeck/internal/service"
 )
 
@@ -105,18 +103,9 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteShare(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid share id")
-		return
-	}
-	if err := s.St.DeleteProjectShare(r.Context(), id); err != nil {
-		writeDBError(w, err)
-		return
-	}
 	// The local project and its items stay: unsharing stops the exchange, it
 	// does not withdraw work that already arrived.
-	w.WriteHeader(http.StatusNoContent)
+	s.deleteByID(w, r, "invalid share id", s.St.DeleteProjectShare)
 }
 
 // getMailboxConfig reports whether sharing is set up, without ever returning

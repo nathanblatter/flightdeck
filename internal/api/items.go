@@ -1,9 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -15,19 +15,9 @@ import (
 
 func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	projectID, err := optUUID(q, "project_id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid project_id")
+	projectID, ok := s.projectFilter(w, r)
+	if !ok {
 		return
-	}
-	// Allow filtering by project slug as a convenience.
-	if slug := q.Get("project"); slug != "" && !projectID.Valid {
-		p, err := s.St.GetProjectBySlug(r.Context(), slug)
-		if err != nil {
-			writeDBError(w, err)
-			return
-		}
-		projectID = pgUUID(p.ID)
 	}
 	since, err := optTime(q, "updated_since")
 	if err != nil {
@@ -82,27 +72,12 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
 	// Accept a UUID or a short ref (e.g. flightdeck-42), matching the MCP tools.
-	raw := r.PathValue("id")
-	var item store.Item
-	var err error
-	if id, perr := uuid.Parse(raw); perr == nil {
-		item, err = s.St.GetItem(r.Context(), id)
-	} else {
-		item, err = s.St.GetItemByRef(r.Context(), raw)
-	}
+	item, err := s.itemByIDOrRef(r)
 	if err != nil {
 		writeDBError(w, err)
 		return
 	}
-	out := dto.ToItem(item)
-	if atts, aerr := s.Svc.ListAttachments(r.Context(), item.ID); aerr == nil && len(atts) > 0 {
-		bucket := ""
-		if b := s.Svc.Blob(); b != nil {
-			bucket = b.Bucket()
-		}
-		out.Attachments = dto.ToAttachments(atts, bucket)
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.Svc.ItemDetail(r.Context(), item))
 }
 
 type createItemReq struct {
@@ -215,15 +190,10 @@ func (s *Server) patchItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	var dueAt *time.Time
-	clearDue := false
-	if req.DueAt != nil {
-		if *req.DueAt == "" {
-			clearDue = true
-		} else if dueAt, err = service.ParseDue(*req.DueAt); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
+	dueAt, clearDue, err := service.DueParam(req.DueAt)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	recur, clearRecur, err := service.RecurParam(req.Recur)
 	if err != nil {
@@ -256,16 +226,10 @@ func (s *Server) patchItem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteItem(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
-		return
-	}
-	if _, err := s.St.SoftDeleteItem(r.Context(), id); err != nil {
-		writeDBError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	s.deleteByID(w, r, "invalid id", func(ctx context.Context, id uuid.UUID) error {
+		_, err := s.St.SoftDeleteItem(ctx, id)
+		return err
+	})
 }
 
 func derefStr(p *string) string {

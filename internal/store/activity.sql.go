@@ -119,49 +119,6 @@ func (q *Queries) ListActivity(ctx context.Context, arg ListActivityParams) ([]A
 	return items, nil
 }
 
-const listRecentActivityByProject = `-- name: ListRecentActivityByProject :many
-SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence FROM activity
-WHERE project_id = $1
-ORDER BY created_at DESC
-LIMIT $2
-`
-
-type ListRecentActivityByProjectParams struct {
-	ProjectID uuid.UUID `json:"project_id"`
-	Limit     int32     `json:"limit"`
-}
-
-func (q *Queries) ListRecentActivityByProject(ctx context.Context, arg ListRecentActivityByProjectParams) ([]Activity, error) {
-	rows, err := q.db.Query(ctx, listRecentActivityByProject, arg.ProjectID, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Activity
-	for rows.Next() {
-		var i Activity
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.ItemID,
-			&i.Kind,
-			&i.Actor,
-			&i.Body,
-			&i.Metadata,
-			&i.CreatedAt,
-			&i.Search,
-			&i.Confidence,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRecentDecisionsByProject = `-- name: ListRecentDecisionsByProject :many
 SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence FROM activity
 WHERE project_id = $1 AND kind IN ('decision', 'status_change')
