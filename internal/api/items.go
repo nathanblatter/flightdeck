@@ -81,27 +81,12 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
 	// Accept a UUID or a short ref (e.g. flightdeck-42), matching the MCP tools.
-	raw := r.PathValue("id")
-	var item store.Item
-	var err error
-	if id, perr := uuid.Parse(raw); perr == nil {
-		item, err = s.St.GetItem(r.Context(), id)
-	} else {
-		item, err = s.St.GetItemByRef(r.Context(), raw)
-	}
+	item, err := s.itemByIDOrRef(r)
 	if err != nil {
 		writeDBError(w, err)
 		return
 	}
-	out := dto.ToItem(item)
-	if atts, aerr := s.Svc.ListAttachments(r.Context(), item.ID); aerr == nil && len(atts) > 0 {
-		bucket := ""
-		if b := s.Svc.Blob(); b != nil {
-			bucket = b.Bucket()
-		}
-		out.Attachments = dto.ToAttachments(atts, bucket)
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.Svc.ItemDetail(r.Context(), item))
 }
 
 type createItemReq struct {

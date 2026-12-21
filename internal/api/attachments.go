@@ -39,11 +39,7 @@ var allowedImageTypes = map[string]bool{
 
 // itemByIDOrRef resolves a path id that may be a UUID or a short ref.
 func (s *Server) itemByIDOrRef(r *http.Request) (store.Item, error) {
-	raw := r.PathValue("id")
-	if id, err := uuid.Parse(raw); err == nil {
-		return s.St.GetItem(r.Context(), id)
-	}
-	return s.St.GetItemByRef(r.Context(), raw)
+	return s.Svc.ItemByRef(r.Context(), r.PathValue("id"))
 }
 
 // ingestUploadAttachments is the public-key path: multipart screenshots for a
