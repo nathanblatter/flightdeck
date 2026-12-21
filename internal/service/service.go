@@ -259,7 +259,7 @@ func (s *Service) buildProjectContext(ctx context.Context, slug string, v Verbos
 	if err != nil {
 		return dto.ProjectContext{}, err
 	}
-	itemMax, actMax := bodyLimits(v)
+	itemMax, actMax := BodyLimits(v)
 	refMax := referenceBodyLimit(v)
 	openLimit, recentLimit := int32(50), int32(15)
 	if v == VerbosityCompact {
@@ -438,7 +438,7 @@ func (s *Service) buildGlobalContext(ctx context.Context, v Verbosity, domain st
 	if err != nil {
 		return dto.GlobalContext{}, err
 	}
-	counts, err := s.countsByProject(ctx)
+	counts, err := s.ItemCountsByProject(ctx)
 	if err != nil {
 		return dto.GlobalContext{}, err
 	}
@@ -477,14 +477,10 @@ func (s *Service) buildGlobalContext(ctx context.Context, v Verbosity, domain st
 	return out, nil
 }
 
-// countsByProject returns per-project status→count maps for non-deleted items.
 // ItemCountsByProject returns item counts per status for every project
-// (reference items excluded) — the numbers on a project board card.
+// (non-deleted items, reference items excluded) — the numbers on a project
+// board card and in the global context.
 func (s *Service) ItemCountsByProject(ctx context.Context) (map[uuid.UUID]map[string]int, error) {
-	return s.countsByProject(ctx)
-}
-
-func (s *Service) countsByProject(ctx context.Context) (map[uuid.UUID]map[string]int, error) {
 	rows, err := s.St.CountItemsByStatus(ctx)
 	if err != nil {
 		return nil, err

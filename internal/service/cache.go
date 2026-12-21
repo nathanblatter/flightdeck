@@ -56,14 +56,12 @@ const (
 	VerbosityFull    Verbosity = "full"
 )
 
-// bodyLimits maps a verbosity to (item body, activity body) rune caps; 0 = full.
-func bodyLimits(v Verbosity) (itemMax, actMax int) {
+// BodyLimits maps a verbosity to (item body, activity body) rune caps; 0 =
+// full. Exported because the MCP layer applies the caps to list/search results
+// outside the service's context builders.
+func BodyLimits(v Verbosity) (itemMax, actMax int) {
 	if v == VerbosityFull {
 		return 0, 0
 	}
 	return 280, 600
 }
-
-// BodyLimits exposes the verbosity body caps to other packages (the MCP layer
-// applies them to list/search results outside the service's context builders).
-func BodyLimits(v Verbosity) (itemMax, actMax int) { return bodyLimits(v) }
