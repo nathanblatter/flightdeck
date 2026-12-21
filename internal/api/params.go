@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"net/http"
 	"net/url"
 	"strconv"
 	"time"
@@ -61,4 +63,41 @@ func pgUUIDFromPtr(s *string) (pgtype.UUID, error) {
 		return pgtype.UUID{}, err
 	}
 	return store.PgUUID(id), nil
+}
+
+// projectFilter reads a list endpoint's optional project filter: ?project_id=
+// (a uuid) or, when that is absent, ?project= (a slug, as a convenience). On a
+// malformed id or an unknown slug it writes the error response and reports
+// ok=false; no filter at all is ok with an invalid (NULL) uuid.
+func (s *Server) projectFilter(w http.ResponseWriter, r *http.Request) (projectID pgtype.UUID, ok bool) {
+	q := r.URL.Query()
+	projectID, err := optUUID(q, "project_id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid project_id")
+		return pgtype.UUID{}, false
+	}
+	if slug := q.Get("project"); slug != "" && !projectID.Valid {
+		p, err := s.St.GetProjectBySlug(r.Context(), slug)
+		if err != nil {
+			writeDBError(w, err)
+			return pgtype.UUID{}, false
+		}
+		projectID = store.PgUUID(p.ID)
+	}
+	return projectID, true
+}
+
+// deleteByID serves the DELETE /<things>/{id} routes: parse the path uuid
+// (400 with badID when malformed), run del, and answer 204.
+func (s *Server) deleteByID(w http.ResponseWriter, r *http.Request, badID string, del func(context.Context, uuid.UUID) error) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, badID)
+		return
+	}
+	if err := del(r.Context(), id); err != nil {
+		writeDBError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

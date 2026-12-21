@@ -219,14 +219,5 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid attachment id")
-		return
-	}
-	if err := s.Svc.DeleteAttachment(r.Context(), id); err != nil {
-		writeDBError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	s.deleteByID(w, r, "invalid attachment id", s.Svc.DeleteAttachment)
 }

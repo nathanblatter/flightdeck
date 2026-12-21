@@ -14,18 +14,9 @@ import (
 
 func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	projectID, err := optUUID(q, "project_id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid project_id")
+	projectID, ok := s.projectFilter(w, r)
+	if !ok {
 		return
-	}
-	if slug := q.Get("project"); slug != "" && !projectID.Valid {
-		p, err := s.St.GetProjectBySlug(r.Context(), slug)
-		if err != nil {
-			writeDBError(w, err)
-			return
-		}
-		projectID = store.PgUUID(p.ID)
 	}
 	itemID, err := optUUID(q, "item_id")
 	if err != nil {

@@ -134,16 +134,7 @@ func (s *Server) createLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteLink(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
-		return
-	}
-	if err := s.Svc.DeleteLink(r.Context(), id); err != nil {
-		writeDBError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	s.deleteByID(w, r, "invalid id", s.Svc.DeleteLink)
 }
 
 // --- item refs (code grounding) ---
@@ -198,16 +189,7 @@ func (s *Server) createItemRef(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteItemRef(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
-		return
-	}
-	if err := s.Svc.DeleteItemRef(r.Context(), id); err != nil {
-		writeDBError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	s.deleteByID(w, r, "invalid id", s.Svc.DeleteItemRef)
 }
 
 // --- webhooks ---
@@ -271,14 +253,5 @@ func (s *Server) createWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteWebhook(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
-		return
-	}
-	if err := s.St.DeleteWebhook(r.Context(), id); err != nil {
-		writeDBError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	s.deleteByID(w, r, "invalid id", s.St.DeleteWebhook)
 }
