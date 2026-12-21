@@ -119,3 +119,17 @@ func ParseDue(s string) (*time.Time, error) {
 	t := d.Add(24*time.Hour - time.Second)
 	return &t, nil
 }
+
+// DueParam normalises a caller-supplied due_at into UpdateItem's three-way
+// convention, the same one RecurParam implements for recur: absent keeps the
+// date, an empty string clears it, a value (ParseDue) replaces it.
+func DueParam(due *string) (value *time.Time, clear bool, err error) {
+	if due == nil {
+		return nil, false, nil
+	}
+	if *due == "" {
+		return nil, true, nil
+	}
+	value, err = ParseDue(*due)
+	return value, false, err
+}

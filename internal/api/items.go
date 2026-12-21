@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -215,15 +214,10 @@ func (s *Server) patchItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	var dueAt *time.Time
-	clearDue := false
-	if req.DueAt != nil {
-		if *req.DueAt == "" {
-			clearDue = true
-		} else if dueAt, err = service.ParseDue(*req.DueAt); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
+	dueAt, clearDue, err := service.DueParam(req.DueAt)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	recur, clearRecur, err := service.RecurParam(req.Recur)
 	if err != nil {

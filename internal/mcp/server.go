@@ -942,14 +942,9 @@ func (h *handlers) updateItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		expectedVersion = &v
 	}
 	// due_at: absent leaves it, "" clears it, a value replaces it.
-	var dueAt *time.Time
-	clearDue := false
-	if in.DueAt != nil {
-		if *in.DueAt == "" {
-			clearDue = true
-		} else if dueAt, err = service.ParseDue(*in.DueAt); err != nil {
-			return dto.Item{}, err
-		}
+	dueAt, clearDue, err := service.DueParam(in.DueAt)
+	if err != nil {
+		return dto.Item{}, err
 	}
 	w, err := h.svc.UpdateItemResult(ctx, store.UpdateItemParams{
 		ID:       id,
