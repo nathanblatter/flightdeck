@@ -228,21 +228,30 @@ func (s *Service) LogActivity(ctx context.Context, p store.CreateActivityParams)
 // reads run in parallel, and the result is briefly cached (cleared on any write).
 func (s *Service) ProjectContext(ctx context.Context, slug string, v Verbosity) (dto.ProjectContext, error) {
 	key := "proj:" + slug + ":" + string(v)
-	if cached, ok := s.cache.get(key); ok {
-		return cached.(dto.ProjectContext), nil
-	}
-	// Collapse concurrent identical orients (common when several agents start on
-	// the same project at once) into one build; the rest share the result.
-	res, err, _ := s.sf.Do(key, func() (any, error) {
-		if cached, ok := s.cache.get(key); ok { // won a race while queued
-			return cached.(dto.ProjectContext), nil
-		}
+	return cachedOrient(s, key, func() (dto.ProjectContext, error) {
 		return s.buildProjectContext(ctx, slug, v, key)
 	})
-	if err != nil {
-		return dto.ProjectContext{}, err
+}
+
+// cachedOrient serves an orient bundle from the short-lived cache, and on a
+// miss collapses concurrent identical orients (common when several agents
+// start on the same project at once) into one build; the rest share the
+// result. build stores its bundle in the cache under key.
+func cachedOrient[T any](s *Service, key string, build func() (T, error)) (T, error) {
+	if cached, ok := s.cache.get(key); ok {
+		return cached.(T), nil
 	}
-	return res.(dto.ProjectContext), nil
+	res, err, _ := s.sf.Do(key, func() (any, error) {
+		if cached, ok := s.cache.get(key); ok { // won a race while queued
+			return cached.(T), nil
+		}
+		return build()
+	})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return res.(T), nil
 }
 
 func (s *Service) buildProjectContext(ctx context.Context, slug string, v Verbosity, key string) (dto.ProjectContext, error) {
@@ -412,19 +421,9 @@ func plural(n int, noun string) string {
 // actor-based default decides that silently.
 func (s *Service) GlobalContext(ctx context.Context, v Verbosity, domain string) (dto.GlobalContext, error) {
 	key := "global:" + string(v) + ":" + domain
-	if cached, ok := s.cache.get(key); ok {
-		return cached.(dto.GlobalContext), nil
-	}
-	res, err, _ := s.sf.Do(key, func() (any, error) {
-		if cached, ok := s.cache.get(key); ok {
-			return cached.(dto.GlobalContext), nil
-		}
+	return cachedOrient(s, key, func() (dto.GlobalContext, error) {
 		return s.buildGlobalContext(ctx, v, domain, key)
 	})
-	if err != nil {
-		return dto.GlobalContext{}, err
-	}
-	return res.(dto.GlobalContext), nil
 }
 
 func (s *Service) buildGlobalContext(ctx context.Context, v Verbosity, domain string, key string) (dto.GlobalContext, error) {
