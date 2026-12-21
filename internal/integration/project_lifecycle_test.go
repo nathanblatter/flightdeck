@@ -92,7 +92,7 @@ func TestIdeaAndBacklogProjectsStayOffDefaultViews(t *testing.T) {
 	} {
 		p := mkProject(t, st, slug)
 		setStatus(t, svc, slug, status)
-		mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: slug + " item", Status: strp("todo"), DueAt: &due}, "t")
+		mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: slug + " item", Status: ptr("todo"), DueAt: &due}, "t")
 	}
 	live := []string{"stuck", "working"}
 
@@ -154,10 +154,10 @@ func TestIdeaAndBacklogProjectsStayOffDefaultViews(t *testing.T) {
 		sort.Strings(slugs)
 		return slugs
 	}
-	if got := list(strp("active")); !slices.Equal(got, live) {
+	if got := list(ptr("active")); !slices.Equal(got, live) {
 		t.Fatalf("status=active lists %v, want %v", got, live)
 	}
-	if got := list(strp("idea")); !slices.Equal(got, []string{"someday"}) {
+	if got := list(ptr("idea")); !slices.Equal(got, []string{"someday"}) {
 		t.Fatalf("status=idea lists %v", got)
 	}
 	if got := list(nil); len(got) != 4 {

@@ -42,9 +42,9 @@ func TestRecurIntervalSpawnsOnComplete(t *testing.T) {
 	p := mkProject(t, st, "life")
 	due := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 	pred := mkItem(t, svc, store.CreateItemParams{
-		ProjectID: p.ID, Title: "4Runner registration", Body: strp("DMV, bring insurance"),
-		Priority: strp("high"), Status: strp("todo"), Tags: []string{"car", "dmv"},
-		DueAt: &due, Recur: strp("P1Y"),
+		ProjectID: p.ID, Title: "4Runner registration", Body: ptr("DMV, bring insurance"),
+		Priority: ptr("high"), Status: ptr("todo"), Tags: []string{"car", "dmv"},
+		DueAt: &due, Recur: ptr("P1Y"),
 	}, "tester")
 
 	w, err := svc.CompleteItemResult(ctx, pred.ID, "renewed for 2026", "", "tester")
@@ -107,7 +107,7 @@ func TestRecurFreeTextSpawnsWithNudge(t *testing.T) {
 	p := mkProject(t, st, "car")
 	rule := "every even year in October"
 	pred := mkItem(t, svc, store.CreateItemParams{
-		ProjectID: p.ID, Title: "Emissions test", Status: strp("todo"), Recur: &rule,
+		ProjectID: p.ID, Title: "Emissions test", Status: ptr("todo"), Recur: &rule,
 	}, "tester")
 
 	w, err := svc.CompleteItemResult(ctx, pred.ID, "passed", "", "tester")
@@ -139,10 +139,10 @@ func TestRecurUpdateItemIdempotentAndWontfix(t *testing.T) {
 	p := mkProject(t, st, "life")
 	due := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
 	pred := mkItem(t, svc, store.CreateItemParams{
-		ProjectID: p.ID, Title: "Oil change", Status: strp("todo"), DueAt: &due, Recur: strp("P6M"),
+		ProjectID: p.ID, Title: "Oil change", Status: ptr("todo"), DueAt: &due, Recur: ptr("P6M"),
 	}, "tester")
 
-	w, err := svc.UpdateItemResult(ctx, store.UpdateItemParams{ID: pred.ID, Status: strp("done")}, "tester")
+	w, err := svc.UpdateItemResult(ctx, store.UpdateItemParams{ID: pred.ID, Status: ptr("done")}, "tester")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestRecurUpdateItemIdempotentAndWontfix(t *testing.T) {
 	}
 
 	// done → done again: no second successor.
-	w2, err := svc.UpdateItemResult(ctx, store.UpdateItemParams{ID: pred.ID, Status: strp("done")}, "tester")
+	w2, err := svc.UpdateItemResult(ctx, store.UpdateItemParams{ID: pred.ID, Status: ptr("done")}, "tester")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestRecurUpdateItemIdempotentAndWontfix(t *testing.T) {
 
 	// wontfix ends the chain.
 	succ := *w.Spawned
-	w4, err := svc.UpdateItemResult(ctx, store.UpdateItemParams{ID: succ.ID, Status: strp("wontfix")}, "tester")
+	w4, err := svc.UpdateItemResult(ctx, store.UpdateItemParams{ID: succ.ID, Status: ptr("wontfix")}, "tester")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,9 +196,9 @@ func TestRecurClearAndNoDueBase(t *testing.T) {
 	st, svc := setup(t)
 	ctx := context.Background()
 	p := mkProject(t, st, "life")
-	a := mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "a", Status: strp("todo"), Recur: strp("P1Y")}, "tester")
+	a := mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "a", Status: ptr("todo"), Recur: ptr("P1Y")}, "tester")
 
-	val, clear, err := service.RecurParam(strp(""))
+	val, clear, err := service.RecurParam(ptr(""))
 	if err != nil || val != nil || !clear {
 		t.Fatalf("RecurParam(\"\") = %v %v %v", val, clear, err)
 	}
@@ -217,7 +217,7 @@ func TestRecurClearAndNoDueBase(t *testing.T) {
 		t.Fatalf("cleared rule spawned %s", w.Spawned.Ref)
 	}
 
-	b := mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "b", Status: strp("todo"), Recur: strp("P10D")}, "tester")
+	b := mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "b", Status: ptr("todo"), Recur: ptr("P10D")}, "tester")
 	before := time.Now()
 	wb, err := svc.CompleteItemResult(ctx, b.ID, "done", "", "tester")
 	if err != nil {

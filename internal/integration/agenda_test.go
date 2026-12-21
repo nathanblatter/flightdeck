@@ -12,8 +12,6 @@ import (
 	"flightdeck/internal/store"
 )
 
-func ptrTime(t time.Time) *time.Time { return &t }
-
 // due_at round-trips through create/update, and update honors the three
 // states: absent keeps, a value replaces, clear_due_at wipes.
 func TestDueAtRoundTrip(t *testing.T) {
@@ -44,7 +42,7 @@ func TestDueAtRoundTrip(t *testing.T) {
 	}
 	// list_items due_before sees dated rows only.
 	_ = mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "dated", DueAt: &due}, "t")
-	rows, err := st.ListItems(ctx, store.ListItemsParams{DueBefore: ptrTime(due.Add(time.Hour))})
+	rows, err := st.ListItems(ctx, store.ListItemsParams{DueBefore: ptr(due.Add(time.Hour))})
 	if err != nil || len(rows) != 1 || rows[0].Title != "dated" {
 		t.Fatalf("due_before filter: %d rows, err %v", len(rows), err)
 	}
@@ -62,14 +60,14 @@ func TestAgendaSplitsAndFlagsExpired(t *testing.T) {
 		t.Fatalf("pause project: %v", err)
 	}
 	now := time.Now()
-	expired := mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "expired offer", DueAt: ptrTime(now.Add(-48 * time.Hour))}, "t")
-	touched := mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "overdue but noted", DueAt: ptrTime(now.Add(-24 * time.Hour))}, "t")
-	soon := mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "flight", DueAt: ptrTime(now.Add(48 * time.Hour))}, "t")
-	_ = mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "far", DueAt: ptrTime(now.Add(30 * 24 * time.Hour))}, "t")
+	expired := mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "expired offer", DueAt: ptr(now.Add(-48 * time.Hour))}, "t")
+	touched := mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "overdue but noted", DueAt: ptr(now.Add(-24 * time.Hour))}, "t")
+	soon := mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "flight", DueAt: ptr(now.Add(48 * time.Hour))}, "t")
+	_ = mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "far", DueAt: ptr(now.Add(30 * 24 * time.Hour))}, "t")
 	_ = mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "undated"}, "t")
 	done := "done"
-	_ = mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "closed", Status: &done, DueAt: ptrTime(now.Add(-time.Hour))}, "t")
-	_ = mkItem(t, svc, store.CreateItemParams{ProjectID: paused.ID, Title: "paused project item", DueAt: ptrTime(now.Add(-time.Hour))}, "t")
+	_ = mkItem(t, svc, store.CreateItemParams{ProjectID: active.ID, Title: "closed", Status: &done, DueAt: ptr(now.Add(-time.Hour))}, "t")
+	_ = mkItem(t, svc, store.CreateItemParams{ProjectID: paused.ID, Title: "paused project item", DueAt: ptr(now.Add(-time.Hour))}, "t")
 
 	// The creation activity predates the due date for both overdue items (they
 	// were created now, after due) — so backdate the created rows, then log a
