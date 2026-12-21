@@ -346,9 +346,7 @@ func ToActivitiesTrunc(as []store.Activity, maxBody int) []Activity {
 	return out
 }
 
-// ToSearchItems converts ranked item search rows into Item DTOs.
-func ToSearchItems(rows []store.SearchItemsRow) []Item { return ToSearchItemsTrunc(rows, 0) }
-
+// ToSearchItemsTrunc converts ranked item search rows into Item DTOs.
 func ToSearchItemsTrunc(rows []store.SearchItemsRow, maxBody int) []Item {
 	out := make([]Item, len(rows))
 	for i, r := range rows {
@@ -406,10 +404,6 @@ func ToFuzzyItemsTrunc(rows []store.SearchItemsFuzzyRow, maxBody int) []Item {
 		}, maxBody)
 	}
 	return out
-}
-
-func ToSearchActivities(rows []store.SearchActivityRow) []Activity {
-	return ToSearchActivitiesTrunc(rows, 0)
 }
 
 func ToSearchActivitiesTrunc(rows []store.SearchActivityRow, maxBody int) []Activity {
