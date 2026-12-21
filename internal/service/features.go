@@ -213,18 +213,7 @@ func (s *Service) CompleteItemResult(ctx context.Context, itemID uuid.UUID, why,
 		}
 		w.Item = updated
 		if prev.Status != updated.Status {
-			if _, err := q.CreateActivity(ctx, store.CreateActivityParams{
-				ProjectID: updated.ProjectID,
-				ItemID:    store.PgUUID(itemID),
-				Kind:      strptr("status_change"),
-				Actor:     strptr(actor),
-				Body:      strptr(fmt.Sprintf("%s → %s", prev.Status, updated.Status)),
-			}); err != nil {
-				return err
-			}
-			if err := s.enqueue(ctx, q, updated.ProjectID, "item.status_changed", map[string]any{
-				"item": dto.ToItem(updated), "from": prev.Status, "to": updated.Status,
-			}); err != nil {
+			if err := s.logStatusChange(ctx, q, prev, updated, actor); err != nil {
 				return err
 			}
 		}

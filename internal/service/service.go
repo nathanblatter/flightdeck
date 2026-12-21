@@ -170,19 +170,7 @@ func (s *Service) UpdateItemResult(ctx context.Context, p store.UpdateItemParams
 			return err
 		}
 		if p.Status != nil && *p.Status != prev.Status {
-			_, err = q.CreateActivity(ctx, store.CreateActivityParams{
-				ProjectID: w.Item.ProjectID,
-				ItemID:    store.PgUUID(w.Item.ID),
-				Kind:      strptr("status_change"),
-				Actor:     strptr(actor),
-				Body:      strptr(fmt.Sprintf("%s → %s", prev.Status, w.Item.Status)),
-			})
-			if err != nil {
-				return err
-			}
-			if err := s.enqueue(ctx, q, w.Item.ProjectID, "item.status_changed", map[string]any{
-				"item": dto.ToItem(w.Item), "from": prev.Status, "to": w.Item.Status,
-			}); err != nil {
+			if err := s.logStatusChange(ctx, q, prev, w.Item, actor); err != nil {
 				return err
 			}
 		}
@@ -196,6 +184,25 @@ func (s *Service) UpdateItemResult(ctx context.Context, p store.UpdateItemParams
 		s.cache.clear()
 	}
 	return w, err
+}
+
+// logStatusChange records an item's status move on the caller's transaction:
+// a `status_change` activity (from → to) by actor, and an item.status_changed
+// event for webhooks and the live UI. Every path that moves an item's status
+// goes through it, which is what keeps the activity log trustworthy.
+func (s *Service) logStatusChange(ctx context.Context, q *store.Queries, prev, next store.Item, actor string) error {
+	if _, err := q.CreateActivity(ctx, store.CreateActivityParams{
+		ProjectID: next.ProjectID,
+		ItemID:    store.PgUUID(next.ID),
+		Kind:      strptr("status_change"),
+		Actor:     strptr(actor),
+		Body:      strptr(fmt.Sprintf("%s → %s", prev.Status, next.Status)),
+	}); err != nil {
+		return err
+	}
+	return s.enqueue(ctx, q, next.ProjectID, "item.status_changed", map[string]any{
+		"item": dto.ToItem(next), "from": prev.Status, "to": next.Status,
+	})
 }
 
 // LogActivity appends a free-form activity row (decision/progress/comment) and
