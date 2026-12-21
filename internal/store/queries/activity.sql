@@ -7,12 +7,6 @@ WHERE (sqlc.narg('project_id')::uuid IS NULL OR project_id = sqlc.narg('project_
 ORDER BY created_at DESC
 LIMIT COALESCE(sqlc.narg('lim')::int, 200);
 
--- name: ListRecentActivityByProject :many
-SELECT * FROM activity
-WHERE project_id = $1
-ORDER BY created_at DESC
-LIMIT $2;
-
 -- name: ListRecentDecisionsByProject :many
 SELECT * FROM activity
 WHERE project_id = $1 AND kind IN ('decision', 'status_change')

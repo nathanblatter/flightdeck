@@ -6,18 +6,12 @@ INSERT INTO project_shares (
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING *;
 
--- name: GetProjectShare :one
-SELECT * FROM project_shares WHERE id = $1;
-
 -- name: ListProjectShares :many
 SELECT * FROM project_shares ORDER BY created_at;
 
 -- name: ListEnabledProjectShares :many
 -- Drives the sync loop: every share it should be exchanging messages for.
 SELECT * FROM project_shares WHERE enabled ORDER BY created_at;
-
--- name: ListSharesForProject :many
-SELECT * FROM project_shares WHERE project_id = $1 ORDER BY created_at;
 
 -- name: DeleteProjectShare :exec
 DELETE FROM project_shares WHERE id = $1;

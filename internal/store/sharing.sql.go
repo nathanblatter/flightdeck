@@ -123,36 +123,6 @@ func (q *Queries) GetItemForSync(ctx context.Context, id uuid.UUID) (Item, error
 	return i, err
 }
 
-const getProjectShare = `-- name: GetProjectShare :one
-SELECT id, project_id, peer_name, mailbox_url, send_mailbox, send_token, recv_mailbox, recv_token, secret, client_cert, client_key, ca_pem, enabled, last_send_at, last_recv_at, last_error, created_at, updated_at FROM project_shares WHERE id = $1
-`
-
-func (q *Queries) GetProjectShare(ctx context.Context, id uuid.UUID) (ProjectShare, error) {
-	row := q.db.QueryRow(ctx, getProjectShare, id)
-	var i ProjectShare
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.PeerName,
-		&i.MailboxUrl,
-		&i.SendMailbox,
-		&i.SendToken,
-		&i.RecvMailbox,
-		&i.RecvToken,
-		&i.Secret,
-		&i.ClientCert,
-		&i.ClientKey,
-		&i.CaPem,
-		&i.Enabled,
-		&i.LastSendAt,
-		&i.LastRecvAt,
-		&i.LastError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getShareState = `-- name: GetShareState :one
 SELECT share_id, entity_kind, entity_id, sent_hash, base_hash, synced_at FROM project_share_state
 WHERE share_id = $1 AND entity_kind = $2 AND entity_id = $3
@@ -380,49 +350,6 @@ func (q *Queries) ListShareStateHashes(ctx context.Context, shareID uuid.UUID) (
 			&i.EntityID,
 			&i.SentHash,
 			&i.BaseHash,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSharesForProject = `-- name: ListSharesForProject :many
-SELECT id, project_id, peer_name, mailbox_url, send_mailbox, send_token, recv_mailbox, recv_token, secret, client_cert, client_key, ca_pem, enabled, last_send_at, last_recv_at, last_error, created_at, updated_at FROM project_shares WHERE project_id = $1 ORDER BY created_at
-`
-
-func (q *Queries) ListSharesForProject(ctx context.Context, projectID uuid.UUID) ([]ProjectShare, error) {
-	rows, err := q.db.Query(ctx, listSharesForProject, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ProjectShare
-	for rows.Next() {
-		var i ProjectShare
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.PeerName,
-			&i.MailboxUrl,
-			&i.SendMailbox,
-			&i.SendToken,
-			&i.RecvMailbox,
-			&i.RecvToken,
-			&i.Secret,
-			&i.ClientCert,
-			&i.ClientKey,
-			&i.CaPem,
-			&i.Enabled,
-			&i.LastSendAt,
-			&i.LastRecvAt,
-			&i.LastError,
-			&i.CreatedAt,
-			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
