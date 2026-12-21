@@ -263,6 +263,19 @@ export class ApiError extends Error {
   }
 }
 
+// apiError reads a failed response into an ApiError: the server's
+// {"error": "..."} message when the body carries one, else "HTTP <status>".
+async function apiError(res: Response): Promise<ApiError> {
+  let msg = `HTTP ${res.status}`;
+  try {
+    const j = await res.json();
+    if (j.error) msg = j.error;
+  } catch {
+    /* ignore */
+  }
+  return new ApiError(res.status, msg);
+}
+
 async function req<T>(
   method: string,
   path: string,
@@ -276,16 +289,7 @@ async function req<T>(
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try {
-      const j = await res.json();
-      if (j.error) msg = j.error;
-    } catch {
-      /* ignore */
-    }
-    throw new ApiError(res.status, msg);
-  }
+  if (!res.ok) throw await apiError(res);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
@@ -346,16 +350,7 @@ export async function completeSetup(
     headers: { "X-Setup-Token": token, "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try {
-      const j = await res.json();
-      if (j.error) msg = j.error;
-    } catch {
-      /* ignore */
-    }
-    throw new ApiError(res.status, msg);
-  }
+  if (!res.ok) throw await apiError(res);
   return (await res.json()) as { keys: MintedKey[] };
 }
 
@@ -399,16 +394,7 @@ export const api = {
       headers: { "X-API-Key": getApiKey() },
       body: form,
     });
-    if (!res.ok) {
-      let msg = `HTTP ${res.status}`;
-      try {
-        const j = await res.json();
-        if (j.error) msg = j.error;
-      } catch {
-        /* ignore */
-      }
-      throw new ApiError(res.status, msg);
-    }
+    if (!res.ok) throw await apiError(res);
     return (await res.json()) as Attachment[];
   },
   deleteAttachment: (id: string) => req<void>("DELETE", `/attachments/${id}`),
