@@ -66,12 +66,6 @@ func New(st *store.Store) *Service {
 // Hub exposes the live-event bus so the HTTP layer can serve SSE subscribers.
 func (s *Service) Hub() *Hub { return s.hub }
 
-func projectUUID(id uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: id, Valid: true} }
-
-func itemUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
-}
-
 func strptr(s string) *string { return &s }
 
 // CreateItem inserts an item and appends a `created` activity in one tx. When an
@@ -129,7 +123,7 @@ func (s *Service) createItemTx(ctx context.Context, q *store.Queries, p store.Cr
 	}
 	_, err = q.CreateActivity(ctx, store.CreateActivityParams{
 		ProjectID: item.ProjectID,
-		ItemID:    itemUUID(item.ID),
+		ItemID:    store.PgUUID(item.ID),
 		Kind:      strptr("created"),
 		Actor:     strptr(actor),
 		Body:      strptr(fmt.Sprintf("created %s: %s", item.Type, item.Title)),
@@ -178,7 +172,7 @@ func (s *Service) UpdateItemResult(ctx context.Context, p store.UpdateItemParams
 		if p.Status != nil && *p.Status != prev.Status {
 			_, err = q.CreateActivity(ctx, store.CreateActivityParams{
 				ProjectID: w.Item.ProjectID,
-				ItemID:    itemUUID(w.Item.ID),
+				ItemID:    store.PgUUID(w.Item.ID),
 				Kind:      strptr("status_change"),
 				Actor:     strptr(actor),
 				Body:      strptr(fmt.Sprintf("%s → %s", prev.Status, w.Item.Status)),

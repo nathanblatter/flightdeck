@@ -736,7 +736,7 @@ func (h *handlers) search(ctx context.Context, _ *mcpsdk.CallToolRequest, in sea
 		if err != nil {
 			return dto.SearchResults{}, err
 		}
-		projectID = pgtype.UUID{Bytes: id, Valid: true}
+		projectID = store.PgUUID(id)
 	}
 	var lim *int32
 	if in.Limit != nil && *in.Limit > 0 {
@@ -762,7 +762,7 @@ func (h *handlers) listItems(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 		if err != nil {
 			return dto.ItemsPage{}, err
 		}
-		projectID = pgtype.UUID{Bytes: id, Valid: true}
+		projectID = store.PgUUID(id)
 	}
 	var since *time.Time
 	if in.UpdatedSince != nil && *in.UpdatedSince != "" {
@@ -995,7 +995,7 @@ func (h *handlers) logActivity(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 		if err != nil {
 			return dto.Activity{}, err
 		}
-		itemID = pgtype.UUID{Bytes: id, Valid: true}
+		itemID = store.PgUUID(id)
 	}
 	actor := auth.Actor(ctx)
 	row, err := h.svc.LogActivity(ctx, store.CreateActivityParams{

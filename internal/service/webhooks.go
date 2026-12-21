@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"flightdeck/internal/store"
 )
@@ -48,7 +47,7 @@ func (s *Service) enqueue(ctx context.Context, q *store.Queries, projectID uuid.
 		s.hub.Broadcast(payload)
 	}
 	_, err = q.EnqueueWebhookEvent(ctx, store.EnqueueWebhookEventParams{
-		ProjectID: pgtype.UUID{Bytes: projectID, Valid: true},
+		ProjectID: store.PgUUID(projectID),
 		Event:     event,
 		Payload:   payload,
 	})

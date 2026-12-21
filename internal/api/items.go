@@ -27,7 +27,7 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 			writeDBError(w, err)
 			return
 		}
-		projectID = pgUUID(p.ID)
+		projectID = store.PgUUID(p.ID)
 	}
 	since, err := optTime(q, "updated_since")
 	if err != nil {

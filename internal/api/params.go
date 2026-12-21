@@ -7,6 +7,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"flightdeck/internal/store"
 )
 
 // optStr returns a *string for a query param, nil when absent/empty.
@@ -19,15 +21,7 @@ func optStr(q url.Values, key string) *string {
 
 // optUUID parses a uuid query param into a nullable pgtype.UUID.
 func optUUID(q url.Values, key string) (pgtype.UUID, error) {
-	v := q.Get(key)
-	if v == "" {
-		return pgtype.UUID{}, nil
-	}
-	id, err := uuid.Parse(v)
-	if err != nil {
-		return pgtype.UUID{}, err
-	}
-	return pgtype.UUID{Bytes: id, Valid: true}, nil
+	return pgUUIDFromPtr(optStr(q, key))
 }
 
 // optTime parses an RFC3339 timestamp query param into *time.Time.
@@ -57,10 +51,6 @@ func optInt32(q url.Values, key string) (*int32, error) {
 	return &n32, nil
 }
 
-func pgUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
-}
-
 // pgUUIDFromPtr parses an optional uuid string into a nullable pgtype.UUID.
 func pgUUIDFromPtr(s *string) (pgtype.UUID, error) {
 	if s == nil || *s == "" {
@@ -70,5 +60,5 @@ func pgUUIDFromPtr(s *string) (pgtype.UUID, error) {
 	if err != nil {
 		return pgtype.UUID{}, err
 	}
-	return pgtype.UUID{Bytes: id, Valid: true}, nil
+	return store.PgUUID(id), nil
 }

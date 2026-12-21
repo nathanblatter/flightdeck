@@ -25,7 +25,7 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 			writeDBError(w, err)
 			return
 		}
-		projectID = pgUUID(p.ID)
+		projectID = store.PgUUID(p.ID)
 	}
 	itemID, err := optUUID(q, "item_id")
 	if err != nil {

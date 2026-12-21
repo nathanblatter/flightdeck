@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"flightdeck/internal/dto"
+	"flightdeck/internal/store"
 )
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
@@ -24,7 +25,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 			writeDBError(w, err)
 			return
 		}
-		projectID = pgUUID(p.ID)
+		projectID = store.PgUUID(p.ID)
 	}
 	items, acts, err := s.Svc.SearchSmart(r.Context(), query, projectID, optStr(q, "type"), nil, 0, 0)
 	if err != nil {

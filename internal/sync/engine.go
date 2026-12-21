@@ -292,7 +292,7 @@ func (e *Engine) logConflict(ctx context.Context, share store.ProjectShare, loca
 		peer, joinChanges(changes))
 	_, err := e.St.CreateActivity(ctx, store.CreateActivityParams{
 		ProjectID: local.ProjectID,
-		ItemID:    pgtype.UUID{Bytes: local.ID, Valid: true},
+		ItemID:    store.PgUUID(local.ID),
 		Kind:      strptr("comment"),
 		Actor:     strptr("sync"),
 		Body:      &body,
@@ -335,7 +335,7 @@ func (e *Engine) applyActivity(ctx context.Context, share store.ProjectShare, en
 			// the two mailboxes is not guaranteed, and an activity must never
 			// fail on a foreign key for an item still in flight.
 			if _, err := e.St.GetItemForSync(ctx, parsed); err == nil {
-				itemID = pgtype.UUID{Bytes: parsed, Valid: true}
+				itemID = store.PgUUID(parsed)
 			}
 		}
 	}

@@ -8,9 +8,15 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// PgUUID wraps a uuid in the nullable form the generated query params use for
+// optional uuid columns and filters (activity.item_id, a project filter).
+func PgUUID(id uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: id, Valid: true} }
 
 // Store is a thin layer over the sqlc Queries plus the underlying pgx pool,
 // so handlers/MCP tools can run multi-statement transactions when needed.

@@ -196,7 +196,7 @@ func (s *Service) spawnRecurrence(ctx context.Context, q *store.Queries, pred st
 	}
 	if _, err := q.CreateActivity(ctx, store.CreateActivityParams{
 		ProjectID: succ.ProjectID,
-		ItemID:    itemUUID(succ.ID),
+		ItemID:    store.PgUUID(succ.ID),
 		Kind:      strptr("comment"),
 		Actor:     strptr(actor),
 		Body:      strptr(fmt.Sprintf("recurrence of %s", pred.Ref)),

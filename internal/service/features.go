@@ -22,7 +22,7 @@ func (s *Service) NextAction(ctx context.Context, slug string, limit int32) (dto
 		if err != nil {
 			return dto.NextAction{}, err
 		}
-		projectID = projectUUID(p.ID)
+		projectID = store.PgUUID(p.ID)
 	}
 	var lim *int32
 	if limit > 0 {
@@ -56,7 +56,7 @@ func (s *Service) Digest(ctx context.Context, slug string, since time.Time) (dto
 	decisionKind := "decision"
 	limit := int32(50)
 	decisions, err := s.St.ListActivity(ctx, store.ListActivityParams{
-		ProjectID: projectUUID(p.ID),
+		ProjectID: store.PgUUID(p.ID),
 		Kind:      &decisionKind,
 		Since:     &since,
 		Lim:       &limit,
@@ -215,7 +215,7 @@ func (s *Service) CompleteItemResult(ctx context.Context, itemID uuid.UUID, why,
 		if prev.Status != updated.Status {
 			if _, err := q.CreateActivity(ctx, store.CreateActivityParams{
 				ProjectID: updated.ProjectID,
-				ItemID:    itemUUID(itemID),
+				ItemID:    store.PgUUID(itemID),
 				Kind:      strptr("status_change"),
 				Actor:     strptr(actor),
 				Body:      strptr(fmt.Sprintf("%s → %s", prev.Status, updated.Status)),
@@ -231,7 +231,7 @@ func (s *Service) CompleteItemResult(ctx context.Context, itemID uuid.UUID, why,
 		if why != "" {
 			row, err := q.CreateActivity(ctx, store.CreateActivityParams{
 				ProjectID: updated.ProjectID,
-				ItemID:    itemUUID(itemID),
+				ItemID:    store.PgUUID(itemID),
 				Kind:      strptr("decision"),
 				Actor:     strptr(actor),
 				Body:      strptr(why),

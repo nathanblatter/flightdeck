@@ -255,7 +255,7 @@ func (s *Server) createWebhook(w http.ResponseWriter, r *http.Request) {
 			writeDBError(w, err)
 			return
 		}
-		projectID = pgUUID(p.ID)
+		projectID = store.PgUUID(p.ID)
 	}
 	hook, err := s.St.CreateWebhook(r.Context(), store.CreateWebhookParams{
 		Url:       req.URL,
