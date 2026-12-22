@@ -41,6 +41,7 @@ type Service struct {
 	emb    *embed.Client
 	vcache *vecCache
 	sf     singleflight.Group // collapses concurrent identical orient reads
+	embSF  singleflight.Group // one in-flight embed per query text
 	hub    *Hub               // in-process pub/sub for live UI (SSE)
 	blob   blob.Store         // object storage for attachments; nil = disabled
 
@@ -510,7 +511,10 @@ var ErrConflict = errors.New("version conflict: item was modified since you read
 // decision/progress logs are semantically searchable too. When no blended tier
 // matches anything, items fall back to trigram for typos/fragments. The
 // semantic tier is skipped (with a log) when embeddings aren't configured or
-// the embedding call fails, so search degrades cleanly to lexical-only.
+// the embedding call fails, so search degrades cleanly to lexical-only — and
+// when it degrades (the query earned an embedding that did not arrive), the
+// returned SearchInfo says so, so the caller is never handed keyword-only
+// results that look like the full blend.
 // minSemanticQueryLen is the shortest query (in runes, after trimming) worth
 // embedding. Below it a query is a keystroke fragment ("j", "jo") that can't
 // carry meaning — embedding it just burns the ~1.4s OpenAI round-trip on a
@@ -530,13 +534,61 @@ var lazySemanticMinFTS = int(envFloat("FLIGHTDECK_LAZY_SEMANTIC_MIN_FTS", 5))
 // Tunable via FLIGHTDECK_EMBED_TIMEOUT_MS.
 var embedTimeout = time.Duration(envFloat("FLIGHTDECK_EMBED_TIMEOUT_MS", 800)) * time.Millisecond
 
-func (s *Service) SearchSmart(ctx context.Context, q string, projectID pgtype.UUID, typ *string, lim *int32, itemMax, actMax int) ([]dto.Item, []dto.Activity, error) {
+// embedColdTimeout is the longer wait granted to the first query embed after an
+// idle spell (see embedColdAfter). A cold call pays connection setup on top of
+// the API's own latency and was landing just past embedTimeout, which silently
+// turned the first search of most sessions into a keyword-only search
+// (flightdeck-118). Waiting a little longer once is the better trade for a
+// caller checking "is this already filed". Never shorter than embedTimeout;
+// set it equal to FLIGHTDECK_EMBED_TIMEOUT_MS to switch the allowance off.
+// Tunable via FLIGHTDECK_EMBED_COLD_TIMEOUT_MS.
+var embedColdTimeout = time.Duration(envFloat("FLIGHTDECK_EMBED_COLD_TIMEOUT_MS", 2000)) * time.Millisecond
+
+// embedColdAfter is how long the embedding client must have been unused for
+// the next query embed to count as cold. Tunable via
+// FLIGHTDECK_EMBED_COLD_AFTER_S.
+var embedColdAfter = time.Duration(envFloat("FLIGHTDECK_EMBED_COLD_AFTER_S", 60)) * time.Second
+
+// embedBackgroundTimeout bounds a query embed that outlived the search that
+// asked for it: the call is left to finish so its vector lands in the cache and
+// the same query, repeated, gets semantic recall without a second API call.
+const embedBackgroundTimeout = 20 * time.Second
+
+// Why the semantic tier was skipped for a query that had earned it.
+const (
+	SemanticSkippedTimeout = "timeout" // the embedding call missed its deadline
+	SemanticSkippedError   = "error"   // the embedding call failed outright
+)
+
+// SearchInfo is what a search can say about itself beyond its rows.
+type SearchInfo struct {
+	// SemanticSkipped is non-empty when the query qualified for semantic
+	// recall but its embedding was unavailable, so the results are keyword-only
+	// (one of the SemanticSkipped* reasons). Empty when semantic ran, and when
+	// it was not attempted by design: embeddings not configured, a query
+	// shorter than the semantic minimum, or lexical recall already rich.
+	SemanticSkipped string
+}
+
+// Notices renders the info as the caller-facing lines a search response
+// carries (nil when there is nothing to say).
+func (i SearchInfo) Notices() []string {
+	switch i.SemanticSkipped {
+	case SemanticSkippedTimeout:
+		return []string{"Semantic (meaning-based) recall was skipped for this search: the query embedding did not arrive in time. These results are keyword-only, so finding nothing here is weaker evidence that nothing is filed. The embedding is finishing in the background; repeat the same query to get the blended results."}
+	case SemanticSkippedError:
+		return []string{"Semantic (meaning-based) recall was skipped for this search: the embedding call failed. These results are keyword-only, so finding nothing here is weaker evidence that nothing is filed; try other wording or retry later."}
+	}
+	return nil
+}
+
+func (s *Service) SearchSmart(ctx context.Context, q string, projectID pgtype.UUID, typ *string, lim *int32, itemMax, actMax int) ([]dto.Item, []dto.Activity, SearchInfo, error) {
 	items, acts, tiers, err := s.searchSmart(ctx, q, projectID, typ, lim, itemMax, actMax)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, SearchInfo{}, err
 	}
 	s.logSearch(ctx, auth.Actor(ctx), q, tiers, len(acts), len(items))
-	return items, acts, nil
+	return items, acts, SearchInfo{SemanticSkipped: tiers.semanticSkipped}, nil
 }
 
 // SearchTiers is the per-tier accounting of one search — what SearchSmart
@@ -586,12 +638,16 @@ func (s *Service) searchSmart(ctx context.Context, q string, projectID pgtype.UU
 	// long enough to mean something and lexical came up thin. Shared by both
 	// semantic tiers, and served from the Redis cache when we've seen it before.
 	var qvec *pgvec.Vector
+	var semanticSkipped string
 	if s.wantSemantic(q, len(itemFTS)) {
 		var cached bool
-		qvec, cached = s.embedQuery(ctx, q)
-		if cached {
+		qvec, cached, semanticSkipped = s.embedQuery(ctx, q)
+		switch {
+		case cached:
 			path = "cache"
-		} else {
+		case semanticSkipped != "":
+			path = "degraded"
+		default:
 			path = "embed"
 		}
 	}
@@ -617,6 +673,7 @@ func (s *Service) searchSmart(ctx context.Context, q string, projectID pgtype.UU
 	if err := g2.Wait(); err != nil {
 		return nil, nil, tierHits{}, err
 	}
+	tiers.semanticSkipped = semanticSkipped
 	return items, acts, tiers, nil
 }
 
@@ -633,31 +690,59 @@ func (s *Service) wantSemantic(q string, ftsHits int) bool {
 	return ftsHits < lazySemanticMinFTS
 }
 
-// embedQuery returns the query vector and whether it was served from the Redis
-// cache (a hit skips the ~1.4s OpenAI round-trip). Best-effort throughout: any
-// failure yields a nil vector and the caller falls back to lexical-only search.
-// The cached flag reflects a real cache hit only — a live embed (or a failure)
-// returns false.
-func (s *Service) embedQuery(ctx context.Context, q string) (*pgvec.Vector, bool) {
+// embedQuery returns the query vector, whether it was served from the cache
+// (a hit skips the OpenAI round-trip), and — when no vector could be had — why
+// (a SemanticSkipped* reason). Best-effort throughout: a failure yields a nil
+// vector and the caller falls back to lexical-only search, but never silently.
+//
+// The live embed runs detached from the request: the search waits for it only
+// up to its deadline (embedTimeout, or embedColdTimeout for the first call
+// after an idle spell), and a call that misses the deadline is left to finish
+// and fill the cache instead of being cancelled. So a query that timed out is
+// a cache hit when repeated, and a repeat that arrives while the first call is
+// still in flight joins it rather than paying for a second one.
+func (s *Service) embedQuery(ctx context.Context, q string) (*pgvec.Vector, bool, string) {
 	if vec, ok := s.vcache.get(ctx, q); ok {
 		v := pgvec.New(vec)
-		return &v, true
+		return &v, true, ""
 	}
-	// Bound the live embed: a slow OpenAI call must not hold the request open.
-	// On timeout the caller keeps the lexical results already in hand.
-	ectx, cancel := context.WithTimeout(ctx, embedTimeout)
-	defer cancel()
-	vecs, err := s.emb.Embed(ectx, []string{q})
-	if err != nil {
-		log.Printf("search: embedding query failed (lexical-only for this query): %v", err)
-		return nil, false
+	wait := embedTimeout
+	cold := s.emb.IdleFor() > embedColdAfter
+	if cold && embedColdTimeout > wait {
+		wait = embedColdTimeout
 	}
-	if len(vecs) != 1 {
-		return nil, false
+	ch := s.embSF.DoChan(q, func() (any, error) {
+		bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), embedBackgroundTimeout)
+		defer cancel()
+		vecs, tm, err := s.emb.EmbedTimed(bctx, []string{q})
+		// One line per live query embed, never the query text: this is what
+		// attributes a slow call to DNS, connect, TLS or the API's first byte.
+		if err != nil {
+			log.Printf("search: query embed failed (cold=%t %s): %v", cold, tm, err)
+			return nil, err
+		}
+		log.Printf("search: query embed ok (cold=%t %s)", cold, tm)
+		if len(vecs) != 1 || len(vecs[0]) == 0 {
+			return nil, fmt.Errorf("embed: expected 1 vector, got %d", len(vecs))
+		}
+		s.vcache.set(bctx, q, vecs[0])
+		return vecs[0], nil
+	})
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case r := <-ch:
+		if r.Err != nil {
+			return nil, false, SemanticSkippedError
+		}
+		v := pgvec.New(r.Val.([]float32))
+		return &v, false, ""
+	case <-timer.C:
+		log.Printf("search: query embed missed the %s deadline (cold=%t); lexical-only for this search, embed continues in the background", wait, cold)
+		return nil, false, SemanticSkippedTimeout
+	case <-ctx.Done():
+		return nil, false, SemanticSkippedTimeout
 	}
-	s.vcache.set(ctx, q, vecs[0])
-	v := pgvec.New(vecs[0])
-	return &v, false
 }
 
 // tierHits counts how many results each recall tier contributed to a search —
@@ -667,6 +752,9 @@ func (s *Service) embedQuery(ctx context.Context, q string) (*pgvec.Vector, bool
 type tierHits struct {
 	fts, ftsAny, semantic, trigram int
 	bestSemantic                   *float64
+	// semanticSkipped is a SemanticSkipped* reason when the query earned an
+	// embedding that could not be had; empty otherwise.
+	semanticSkipped string
 }
 
 // ftsAnyMinFTS is the AND-FTS recall below which the any-term tier runs: with

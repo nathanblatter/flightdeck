@@ -219,10 +219,10 @@ func TestUsageAnalytics(t *testing.T) {
 	svc.RecordToolCall(ctx, service.ToolCall{Tool: "log_activity", Actor: "phone", Project: "alpha", OK: true})
 
 	// SearchSmart logs a search_log row: one FTS hit, then a zero-result query.
-	if _, _, err := svc.SearchSmart(ctx, "widget", pgtype.UUID{}, nil, nil, 0, 0); err != nil {
+	if _, _, _, err := svc.SearchSmart(ctx, "widget", pgtype.UUID{}, nil, nil, 0, 0); err != nil {
 		t.Fatalf("search: %v", err)
 	}
-	if _, _, err := svc.SearchSmart(ctx, "zzqqxxyyzz", pgtype.UUID{}, nil, nil, 0, 0); err != nil {
+	if _, _, _, err := svc.SearchSmart(ctx, "zzqqxxyyzz", pgtype.UUID{}, nil, nil, 0, 0); err != nil {
 		t.Fatalf("zero-result search: %v", err)
 	}
 	recordImpact := func(actor, session, effect, mechanism string, delta int32) {

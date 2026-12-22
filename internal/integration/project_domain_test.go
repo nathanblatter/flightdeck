@@ -80,7 +80,7 @@ func TestPrivateProjectHiddenUnlessNamed(t *testing.T) {
 	}
 
 	// search without a project filter: items and activity both hidden
-	items, acts, err := svc.SearchSmart(ctx, "zebra", pgtype.UUID{}, nil, nil, 0, 0)
+	items, acts, _, err := svc.SearchSmart(ctx, "zebra", pgtype.UUID{}, nil, nil, 0, 0)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestPrivateProjectHiddenUnlessNamed(t *testing.T) {
 		t.Fatalf("unfiltered search: %d items (want 1)", len(items))
 	}
 	// trigram fallback path too
-	items, _, err = svc.SearchSmart(ctx, "zebr migrat", pgtype.UUID{}, nil, nil, 0, 0)
+	items, _, _, err = svc.SearchSmart(ctx, "zebr migrat", pgtype.UUID{}, nil, nil, 0, 0)
 	if err != nil {
 		t.Fatalf("search fuzzy: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestPrivateProjectHiddenUnlessNamed(t *testing.T) {
 		}
 	}
 	// ...present when the project is named
-	items, acts, err = svc.SearchSmart(ctx, "zebra", privID, nil, nil, 0, 0)
+	items, acts, _, err = svc.SearchSmart(ctx, "zebra", privID, nil, nil, 0, 0)
 	if err != nil {
 		t.Fatalf("search named: %v", err)
 	}

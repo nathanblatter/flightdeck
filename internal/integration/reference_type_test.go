@@ -137,7 +137,7 @@ func TestReferenceType(t *testing.T) {
 	}
 
 	// Search still finds facts — they are what an agent most often looks up.
-	items, _, err := svc.SearchSmart(ctx, "vehicle facts", proj, nil, nil, 0, 0)
+	items, _, _, err := svc.SearchSmart(ctx, "vehicle facts", proj, nil, nil, 0, 0)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}

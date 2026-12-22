@@ -544,6 +544,10 @@ type SearchResults struct {
 	Query    string     `json:"query"`
 	Items    []Item     `json:"items"`
 	Activity []Activity `json:"activity"`
+	// Notices say when the results are weaker than they look: today, that the
+	// semantic tier was skipped because the query embedding was unavailable, so
+	// the matches are keyword-only. Absent on a normal search.
+	Notices []string `json:"notices,omitempty"`
 }
 
 // ContextImpactEvent is an agent-reported outcome attributed to retrieved

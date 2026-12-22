@@ -31,7 +31,7 @@ func TestSearchAnyTermTier(t *testing.T) {
 
 	search := func(q string) int {
 		t.Helper()
-		items, _, err := svc.SearchSmart(ctx, q, proj, nil, nil, 0, 0)
+		items, _, _, err := svc.SearchSmart(ctx, q, proj, nil, nil, 0, 0)
 		if err != nil {
 			t.Fatalf("search %q: %v", q, err)
 		}
@@ -56,7 +56,7 @@ func TestSearchAnyTermTier(t *testing.T) {
 		t.Fatalf("1-of-2 query returned %d items, want 1", n)
 	}
 	// Exact AND hit still ranks first when both tiers fire.
-	items, _, err := svc.SearchSmart(ctx, "vehicle registration laptop", proj, nil, nil, 0, 0)
+	items, _, _, err := svc.SearchSmart(ctx, "vehicle registration laptop", proj, nil, nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

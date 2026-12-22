@@ -17,7 +17,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, acts, err := s.Svc.SearchSmart(r.Context(), query, projectID, optStr(q, "type"), nil, 0, 0)
+	items, acts, info, err := s.Svc.SearchSmart(r.Context(), query, projectID, optStr(q, "type"), nil, 0, 0)
 	if err != nil {
 		writeDBError(w, err)
 		return
@@ -26,5 +26,6 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		Query:    query,
 		Items:    items,
 		Activity: acts,
+		Notices:  info.Notices(),
 	})
 }

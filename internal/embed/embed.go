@@ -7,12 +7,15 @@ package embed
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,6 +37,63 @@ type Client struct {
 	model  string
 	base   string
 	hc     *http.Client
+	// lastDone is the unix-nano time the last successful call finished (0 =
+	// never). IdleFor derives "is the connection likely cold" from it.
+	lastDone atomic.Int64
+}
+
+// idleConnTimeout is how long the client keeps an unused connection to the
+// embeddings API. net/http's default is 90 s, which meant any search arriving
+// more than a minute and a half after the previous embed paid DNS + TCP + TLS
+// again before the request was even sent (flightdeck-118).
+const idleConnTimeout = 15 * time.Minute
+
+// newTransport is a private transport for the embeddings API, so its
+// keep-alive policy is not the process-wide default: connections are kept for
+// idleConnTimeout, and an idle HTTP/2 connection is health-checked with a ping
+// every 30 s so a connection the far side dropped is replaced in the
+// background instead of being discovered by the next search.
+func newTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.IdleConnTimeout = idleConnTimeout
+	t.HTTP2 = &http.HTTP2Config{
+		SendPingTimeout: 30 * time.Second,
+		PingTimeout:     10 * time.Second,
+	}
+	return t
+}
+
+// Timing attributes the wall time of one Embed call to its phases, so a slow
+// call can be blamed on connection setup (DNS, TCP, TLS) or on the API itself
+// (FirstByte: request written to first response byte). Phases that did not
+// happen (a reused connection dials nothing) are zero.
+type Timing struct {
+	Total     time.Duration
+	Reused    bool // served on a pooled connection: no DNS/connect/TLS
+	DNS       time.Duration
+	Connect   time.Duration
+	TLS       time.Duration
+	FirstByte time.Duration
+}
+
+func (t Timing) String() string {
+	ms := func(d time.Duration) int64 { return d.Milliseconds() }
+	return fmt.Sprintf("total=%dms reused=%t dns=%dms connect=%dms tls=%dms first_byte=%dms",
+		ms(t.Total), t.Reused, ms(t.DNS), ms(t.Connect), ms(t.TLS), ms(t.FirstByte))
+}
+
+// IdleFor reports how long ago the last successful call finished. A client
+// that has never completed a call reports a very long idle time, so callers
+// treat a fresh process as cold.
+func (c *Client) IdleFor() time.Duration {
+	if c == nil {
+		return 0
+	}
+	last := c.lastDone.Load()
+	if last == 0 {
+		return 1<<63 - 1
+	}
+	return time.Since(time.Unix(0, last))
 }
 
 // NewFromEnv builds a Client from OPENAI_API_KEY and FLIGHTDECK_EMBED_MODEL
@@ -54,7 +114,7 @@ func NewFromEnv() *Client {
 		envKey: key != "",
 		model:  model,
 		base:   base,
-		hc:     &http.Client{Timeout: 30 * time.Second},
+		hc:     &http.Client{Timeout: 30 * time.Second, Transport: newTransport()},
 	}
 }
 
@@ -133,6 +193,64 @@ type embedResponse struct {
 
 // Embed returns one embedding per input string, index-aligned with inputs.
 func (c *Client) Embed(ctx context.Context, inputs []string) ([][]float32, error) {
+	vecs, _, err := c.EmbedTimed(ctx, inputs)
+	return vecs, err
+}
+
+// EmbedTimed is Embed plus a per-phase Timing of the HTTP exchange. The timing
+// is filled as far as the call got, so it is meaningful on error too.
+func (c *Client) EmbedTimed(ctx context.Context, inputs []string) ([][]float32, Timing, error) {
+	var tm Timing
+	start := time.Now()
+	// The trace callbacks can run on the transport's goroutines (a dial may
+	// outlive a cancelled request), so they write under a lock and snapshot
+	// reads a consistent copy.
+	var mu sync.Mutex
+	var dnsStart, connStart, tlsStart, wrote time.Time
+	trace := &httptrace.ClientTrace{
+		DNSStart: func(httptrace.DNSStartInfo) { mu.Lock(); dnsStart = time.Now(); mu.Unlock() },
+		DNSDone: func(httptrace.DNSDoneInfo) {
+			mu.Lock()
+			tm.DNS = time.Since(dnsStart)
+			mu.Unlock()
+		},
+		ConnectStart: func(string, string) { mu.Lock(); connStart = time.Now(); mu.Unlock() },
+		ConnectDone: func(string, string, error) {
+			mu.Lock()
+			tm.Connect = time.Since(connStart)
+			mu.Unlock()
+		},
+		TLSHandshakeStart: func() { mu.Lock(); tlsStart = time.Now(); mu.Unlock() },
+		TLSHandshakeDone: func(tls.ConnectionState, error) {
+			mu.Lock()
+			tm.TLS = time.Since(tlsStart)
+			mu.Unlock()
+		},
+		GotConn:      func(i httptrace.GotConnInfo) { mu.Lock(); tm.Reused = i.Reused; mu.Unlock() },
+		WroteRequest: func(httptrace.WroteRequestInfo) { mu.Lock(); wrote = time.Now(); mu.Unlock() },
+		GotFirstResponseByte: func() {
+			mu.Lock()
+			if !wrote.IsZero() {
+				tm.FirstByte = time.Since(wrote)
+			}
+			mu.Unlock()
+		},
+	}
+	snapshot := func() Timing {
+		mu.Lock()
+		defer mu.Unlock()
+		out := tm
+		out.Total = time.Since(start)
+		return out
+	}
+	vecs, err := c.embed(httptrace.WithClientTrace(ctx, trace), inputs)
+	if err == nil {
+		c.lastDone.Store(time.Now().UnixNano())
+	}
+	return vecs, snapshot(), err
+}
+
+func (c *Client) embed(ctx context.Context, inputs []string) ([][]float32, error) {
 	if !c.Enabled() {
 		return nil, fmt.Errorf("embed: no OPENAI_API_KEY configured")
 	}
