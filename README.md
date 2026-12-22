@@ -228,7 +228,10 @@ the code should travel somewhere you trust and is shown only once.
 `get_project_context` surfaces `rejected_approaches` (dead-end/out-of-scope
 notes) and freshness (`activities_since_summary`) so an agent can judge whether
 to trust the summary; items carry `acceptance_criteria` + `acceptance_unmet` (the
-definition-of-done contract). `create_item`'s `idempotency_key` makes creation
+definition-of-done contract, enforced: moving an item into `done` while any
+criterion is unmet is refused with a 409 / MCP error that lists them; one update
+may tick the last criteria and set `done`, `wontfix` is always allowed, and
+items already done stay editable). `create_item`'s `idempotency_key` makes creation
 safe to retry in autonomous loops; `log_activity`'s `confidence` distinguishes
 human-confirmed truth from agent-inferred claims.
 
