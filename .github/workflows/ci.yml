@@ -1,8 +1,31 @@
 name: CI
 
+# One run per change. A push to a branch that has a pull request used to start
+# two identical runs (push and pull_request both fired); now branches are tested
+# through their pull request only, and push is kept for main and for tags.
+#
+#   push to a PR branch   pull_request fires (synchronize); push does not match -> 1 run
+#   push to main          push fires (branches: main)                           -> 1 run
+#   push of a tag         push fires (tags)                                     -> 1 run
+#   PR from a fork        pull_request fires in this repo; the fork's own push
+#                         is not an event here                                  -> 1 run
+#   branch with no PR     nothing runs until a PR is opened
+#
+# No `paths` filters, on purpose: branch protection requires the "Go" and "Web"
+# checks, and a required check that a filter skipped stays pending forever. Keep
+# those two job names.
 on:
   push:
+    branches: [main]
+    tags: ["**"]
   pull_request:
+
+# A newer push to the same pull request replaces the run in progress. Runs on
+# main and on tags each get a group of their own (the run id), so they are never
+# cancelled and never wait behind one another.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   go:
@@ -34,19 +57,24 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test ./...
+      # Prebuilt and pinned: `go install sqlc@latest` compiled sqlc on every run
+      # (48 s cold) at whatever version was newest. Pin the version that wrote
+      # internal/store (see the header of internal/store/db.go) and bump both together.
+      - uses: sqlc-dev/setup-sqlc@v5
+        with:
+          sqlc-version: "1.31.1"
       - name: sqlc vet
-        if: hashFiles('sqlc.yaml') != ''
-        run: |
-          go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
-          sqlc vet || echo "sqlc vet reported issues (non-fatal)"
-        continue-on-error: true
+        run: sqlc vet
+      - name: sqlc diff (generated code is current)
+        run: sqlc diff
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.6
-          # Build the linter with the job's Go (from go.mod) instead of the
-          # prebuilt go1.25 binary, which refuses a go 1.26 module.
-          install-mode: goinstall
+          # Prebuilt and pinned. This release is built with go1.27, so it accepts
+          # the go 1.26 module; v2.6 was built with go1.25 and had to be compiled
+          # here with `install-mode: goinstall` (38 s cold). A linter binary must
+          # be built with a Go at least as new as go.mod's.
+          version: v2.16.0
 
   web:
     name: Web
