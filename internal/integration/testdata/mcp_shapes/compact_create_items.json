@@ -1,0 +1,1 @@
+{"items":[{"id":"UUID","ref":"gold-4","title":"first of a batch","type":"task","status":"backlog","priority":"med","version":1},{"id":"UUID","ref":"gold-5","title":"second of a batch","type":"bug","status":"backlog","priority":"med","version":1,"acceptance_total":2,"acceptance_unmet":1}]}

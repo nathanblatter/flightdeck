@@ -1,0 +1,1 @@
+{"id":"UUID","ref":"gold-2","title":"rotate the tires","type":"task","status":"done","priority":"med","version":2,"recur":"at the next oil change","spawned":{"ref":"gold-6","title":"rotate the tires","status":"todo","priority":"med","type":"task"},"nudges":["recurrence spawned gold-6 with no due date — set due_at from the rule: at the next oil change"]}

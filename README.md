@@ -142,6 +142,20 @@ Tools — orient: `list_projects`, `get_project_context`, `get_global_context`,
 `unlink_items`, `add_item_ref`, `list_item_refs`, `record_context_impact`,
 `archive_project`.
 
+**Reply shapes (MCP only; REST always returns whole records).** Replies are
+lean by default and `verbosity: "full"` returns the whole record:
+
+| Tool | Default reply | `verbosity` |
+|---|---|---|
+| `list_items`, `search` items | lean row: `ref`, `type`, `title`, body truncated to 280 characters, `status`, `priority`, `tags`, `updated_at`, plus `assignee`, `external_ref`, `metadata`, `due_at`, `recur` when set, `source` when it is not `agent`, and `acceptance_total` + `acceptance_unmet` instead of the checklist | `full`: whole items, untruncated. `list_items` also takes `brief`: `ref`, `title`, `status`, `priority`, `type`, `tags`, `due_at` |
+| `search` activity | `item_id`, `kind`, `actor`, body truncated to 600 characters, `confidence`, `metadata`, `created_at`; `project_id` only when the search was not scoped to a project | `full`: whole rows with `id` and `project_id` |
+| `create_item`, `create_items`, `update_item`, `complete_item` | acknowledgement: `id`, `ref`, `title`, `type`, `status`, `priority`, `version`, plus `due_at`, `recur`, `acceptance_total`/`acceptance_unmet`, `spawned`, `nudges` when present | `full`: the whole stored item |
+| `log_activity` | acknowledgement: `id`, `kind`, `actor`, `created_at`, `item_id` when attached | `full`: the whole stored activity |
+
+`get_item` always returns the whole item and takes the `ref` from any row.
+The exact JSON of each is pinned in
+`internal/integration/testdata/mcp_shapes/`.
+
 ## Public connector (claude.ai web + Claude mobile)
 
 The claude.ai "Connectors" dialog, which is also how the phone app gets MCP
