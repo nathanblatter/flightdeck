@@ -10,6 +10,7 @@ package dto
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -119,11 +120,10 @@ type Item struct {
 	// the count of criteria not yet satisfied (the contract still owed).
 	AcceptanceCriteria []Criterion `json:"acceptance_criteria,omitempty"`
 	AcceptanceUnmet    int         `json:"acceptance_unmet,omitempty"`
-	// compact switches MarshalJSON to the lean orient shape: no uuid,
-	// project_id, position, source, created_at, closed_at or version — fields
-	// an agent working from a project bundle never passes back (ref is the
-	// handle everywhere). Set by Item.Compact(); never serialized itself.
-	compact bool
+	// shape switches MarshalJSON away from the full record (see itemShape).
+	// Set by Item.Compact(), Item.Lean() or Item.Brief(); never serialized
+	// itself. The zero value is the full shape, which REST always returns.
+	shape itemShape
 	// Attachments (screenshots) are populated on single-item fetches only —
 	// list views skip them to avoid an N+1.
 	Attachments []Attachment `json:"attachments,omitempty"`
@@ -184,22 +184,85 @@ func ToItemsTrunc(items []store.Item, maxBody int) []Item {
 	return mapSlice(items, func(it store.Item) Item { return ToItemTrunc(it, maxBody) })
 }
 
-// Compact marks the item for lean serialization (see Item.compact).
+// sourceAgent is the items.source of anything an agent filed over MCP: nine
+// items in ten, so the lean row leaves it implicit.
+const sourceAgent = "agent"
+
+// itemShape selects how an Item is serialized for an agent.
+type itemShape uint8
+
+const (
+	// shapeFull is the whole record, as REST and verbosity=full return it.
+	shapeFull itemShape = iota
+	// shapeCompact is the orient shape (get_project_context open items): no
+	// uuid, project_id, position, source, created_at, closed_at or version —
+	// fields an agent working from a project bundle never passes back (ref is
+	// the handle everywhere).
+	shapeCompact
+	// shapeLean is the list/search row: the orient shape with the acceptance
+	// checklist collapsed to its counts (acceptance_total, acceptance_unmet).
+	// The checklist text is what get_item is for; a row in a list of fifty
+	// only needs to say how much of the contract is still owed. It also says
+	// where an item came from when that is not an agent (source: manual,
+	// bug_reporter, capture, api), because intake triage works from lists.
+	shapeLean
+	// shapeBrief is the titles-only row for "what is already filed" scans:
+	// ref, title, status, priority, type, plus tags and due_at when set.
+	shapeBrief
+)
+
+// Compact marks the item for the orient shape (see shapeCompact).
 func (i Item) Compact() Item {
-	i.compact = true
+	i.shape = shapeCompact
 	return i
 }
 
-// compactItem is the lean JSON shape of an Item on compact orient bundles.
+// Lean marks the item for the list/search row shape (see shapeLean).
+func (i Item) Lean() Item {
+	i.shape = shapeLean
+	return i
+}
+
+// Brief marks the item for the titles-only shape (see shapeBrief).
+func (i Item) Brief() Item {
+	i.shape = shapeBrief
+	return i
+}
+
+// LeanItems marks every item for the list/search row shape.
+func LeanItems(items []Item) []Item {
+	return mapSlice(items, Item.Lean)
+}
+
+// BriefItems marks every item for the titles-only shape.
+func BriefItems(items []Item) []Item {
+	return mapSlice(items, Item.Brief)
+}
+
+// briefItem is the titles-only JSON shape of an Item (shapeBrief).
+type briefItem struct {
+	Ref      string     `json:"ref"`
+	Title    string     `json:"title"`
+	Status   string     `json:"status"`
+	Priority string     `json:"priority"`
+	Type     string     `json:"type"`
+	Tags     []string   `json:"tags,omitempty"`
+	DueAt    *time.Time `json:"due_at,omitempty"`
+}
+
+// compactItem is the lean JSON shape of an Item on compact orient bundles,
+// and (with the checklist collapsed to AcceptanceTotal) of a list/search row.
 type compactItem struct {
-	Ref                string         `json:"ref"`
-	Type               string         `json:"type"`
-	Title              string         `json:"title"`
-	Body               string         `json:"body,omitempty"`
-	Status             string         `json:"status"`
-	Priority           string         `json:"priority"`
-	Assignee           *string        `json:"assignee,omitempty"`
-	ExternalRef        *string        `json:"external_ref,omitempty"`
+	Ref         string  `json:"ref"`
+	Type        string  `json:"type"`
+	Title       string  `json:"title"`
+	Body        string  `json:"body,omitempty"`
+	Status      string  `json:"status"`
+	Priority    string  `json:"priority"`
+	Assignee    *string `json:"assignee,omitempty"`
+	ExternalRef *string `json:"external_ref,omitempty"`
+	// Source is only set on the lean row, and only when it is not "agent".
+	Source             string         `json:"source,omitempty"`
 	Tags               []string       `json:"tags,omitempty"`
 	Metadata           map[string]any `json:"metadata,omitempty"`
 	UpdatedAt          time.Time      `json:"updated_at"`
@@ -208,21 +271,98 @@ type compactItem struct {
 	Blocked            bool           `json:"blocked,omitempty"`
 	BlockedBy          []string       `json:"blocked_by,omitempty"`
 	AcceptanceCriteria []Criterion    `json:"acceptance_criteria,omitempty"`
-	AcceptanceUnmet    int            `json:"acceptance_unmet,omitempty"`
+	// AcceptanceTotal is only set on the lean row, where it stands in for the
+	// checklist text: total criteria, of which AcceptanceUnmet are not done.
+	AcceptanceTotal int `json:"acceptance_total,omitempty"`
+	AcceptanceUnmet int `json:"acceptance_unmet,omitempty"`
 }
 
-// MarshalJSON emits the full shape unless the item was marked Compact().
+// MarshalJSON emits the full shape unless the item was marked Compact(),
+// Lean() or Brief().
 func (i Item) MarshalJSON() ([]byte, error) {
-	if !i.compact {
+	switch i.shape {
+	case shapeFull:
 		type plain Item // no methods: avoids recursing into MarshalJSON
 		return json.Marshal(plain(i))
+	case shapeBrief:
+		return json.Marshal(briefItem{
+			Ref: i.Ref, Title: i.Title, Status: i.Status, Priority: i.Priority, Type: i.Type,
+			Tags: i.Tags, DueAt: i.DueAt,
+		})
+	case shapeCompact, shapeLean:
+		out := compactItem{
+			Ref: i.Ref, Type: i.Type, Title: i.Title, Body: i.Body, Status: i.Status, Priority: i.Priority,
+			Assignee: i.Assignee, ExternalRef: i.ExternalRef, Tags: i.Tags, Metadata: i.Metadata,
+			UpdatedAt: i.UpdatedAt, DueAt: i.DueAt, Recur: i.Recur, Blocked: i.Blocked, BlockedBy: i.BlockedBy,
+			AcceptanceCriteria: i.AcceptanceCriteria, AcceptanceUnmet: i.AcceptanceUnmet,
+		}
+		if i.shape == shapeLean {
+			out.AcceptanceTotal = len(i.AcceptanceCriteria)
+			out.AcceptanceCriteria = nil
+			if i.Source != sourceAgent {
+				out.Source = i.Source
+			}
+		}
+		return json.Marshal(out)
 	}
-	return json.Marshal(compactItem{
-		Ref: i.Ref, Type: i.Type, Title: i.Title, Body: i.Body, Status: i.Status, Priority: i.Priority,
-		Assignee: i.Assignee, ExternalRef: i.ExternalRef, Tags: i.Tags, Metadata: i.Metadata,
-		UpdatedAt: i.UpdatedAt, DueAt: i.DueAt, Recur: i.Recur, Blocked: i.Blocked, BlockedBy: i.BlockedBy,
-		AcceptanceCriteria: i.AcceptanceCriteria, AcceptanceUnmet: i.AcceptanceUnmet,
-	})
+	return nil, fmt.Errorf("dto: unknown item shape %d", i.shape)
+}
+
+// ItemAck is what a write tool returns by default: proof the write landed and
+// everything the server decided, without echoing back the text the caller
+// just sent (body, checklist, metadata). id and ref are the handles, title
+// confirms which item was hit, version is the optimistic-lock counter for the
+// next update. verbosity=full returns the whole Item instead.
+type ItemAck struct {
+	ID       string `json:"id"`
+	Ref      string `json:"ref"`
+	Title    string `json:"title"`
+	Type     string `json:"type"`
+	Status   string `json:"status"`
+	Priority string `json:"priority"`
+	Version  int    `json:"version"`
+	// DueAt and Recur are echoed when set: the server computes the stored
+	// instant from a bare date and canonicalizes an interval rule.
+	DueAt *time.Time `json:"due_at,omitempty"`
+	Recur *string    `json:"recur,omitempty"`
+	// AcceptanceTotal / AcceptanceUnmet count the definition-of-done checklist
+	// (absent when the item has none).
+	AcceptanceTotal int `json:"acceptance_total,omitempty"`
+	AcceptanceUnmet int `json:"acceptance_unmet,omitempty"`
+	// Spawned and Nudges are exactly what the full shape carries.
+	Spawned *ItemBrief `json:"spawned,omitempty"`
+	Nudges  []string   `json:"nudges,omitempty"`
+}
+
+// ToItemAck reduces a written item to its acknowledgement.
+func ToItemAck(i Item) ItemAck {
+	return ItemAck{
+		ID: i.ID, Ref: i.Ref, Title: i.Title, Type: i.Type, Status: i.Status, Priority: i.Priority,
+		Version: i.Version, DueAt: i.DueAt, Recur: i.Recur,
+		AcceptanceTotal: len(i.AcceptanceCriteria), AcceptanceUnmet: i.AcceptanceUnmet,
+		Spawned: i.Spawned, Nudges: i.Nudges,
+	}
+}
+
+// ToItemAcks reduces written items to acknowledgements, in the same order.
+func ToItemAcks(items []Item) []ItemAck {
+	return mapSlice(items, ToItemAck)
+}
+
+// ActivityAck is what log_activity returns by default: the stored row's id,
+// who and when the server recorded, and the item it was attached to — not the
+// body the caller just sent. verbosity=full returns the whole Activity.
+type ActivityAck struct {
+	ID        string    `json:"id"`
+	ItemID    *string   `json:"item_id,omitempty"`
+	Kind      string    `json:"kind"`
+	Actor     string    `json:"actor"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ToActivityAck reduces a logged activity to its acknowledgement.
+func ToActivityAck(a Activity) ActivityAck {
+	return ActivityAck{ID: a.ID, ItemID: a.ItemID, Kind: a.Kind, Actor: a.Actor, CreatedAt: a.CreatedAt}
 }
 
 // trunc shortens s to max runes (0 = no limit), appending "…" when it cut.
@@ -318,6 +458,63 @@ type Activity struct {
 	Confidence string         `json:"confidence,omitempty"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
 	CreatedAt  time.Time      `json:"created_at"`
+	// hit switches MarshalJSON to the search-hit shape (see Activity.Hit);
+	// never serialized itself.
+	hit activityHit
+}
+
+// activityHit is how an activity search hit is trimmed for an agent.
+type activityHit uint8
+
+const (
+	hitFull           activityHit = iota // the whole row
+	hitNoID                              // without the activity uuid
+	hitNoIDNorProject                    // also without project_id
+)
+
+// Hit marks an activity search hit for lean serialization: without its own
+// uuid (no tool takes an activity id), and, when the search was scoped to one
+// project, without project_id (the caller named the project). item_id stays:
+// it is the handle to the item the note is about (get_item accepts it).
+func (a Activity) Hit(projectKnown bool) Activity {
+	a.hit = hitNoID
+	if projectKnown {
+		a.hit = hitNoIDNorProject
+	}
+	return a
+}
+
+// HitActivities marks every activity as a lean search hit.
+func HitActivities(as []Activity, projectKnown bool) []Activity {
+	return mapSlice(as, func(a Activity) Activity { return a.Hit(projectKnown) })
+}
+
+// activityHitJSON is the JSON shape of a lean activity search hit.
+type activityHitJSON struct {
+	ProjectID  string         `json:"project_id,omitempty"`
+	ItemID     *string        `json:"item_id,omitempty"`
+	Kind       string         `json:"kind"`
+	Actor      string         `json:"actor"`
+	Body       string         `json:"body"`
+	Confidence string         `json:"confidence,omitempty"`
+	Metadata   map[string]any `json:"metadata,omitempty"`
+	CreatedAt  time.Time      `json:"created_at"`
+}
+
+// MarshalJSON emits the full row unless the activity was marked Hit().
+func (a Activity) MarshalJSON() ([]byte, error) {
+	if a.hit == hitFull {
+		type plain Activity // no methods: avoids recursing into MarshalJSON
+		return json.Marshal(plain(a))
+	}
+	out := activityHitJSON{
+		ProjectID: a.ProjectID, ItemID: a.ItemID, Kind: a.Kind, Actor: a.Actor, Body: a.Body,
+		Confidence: a.Confidence, Metadata: a.Metadata, CreatedAt: a.CreatedAt,
+	}
+	if a.hit == hitNoIDNorProject {
+		out.ProjectID = ""
+	}
+	return json.Marshal(out)
 }
 
 func ToActivity(a store.Activity) Activity {

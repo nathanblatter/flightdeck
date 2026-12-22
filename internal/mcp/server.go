@@ -168,10 +168,11 @@ func addTool[In, Out any](h *handlers, s *mcpsdk.Server, t *mcpsdk.Tool, fn func
 // response so every MCP client — not only one with a hand-written CLAUDE.md —
 // learns the orient → work → log loop that keeps the store fresh. Kept under
 // 700 characters: it rides on every session start.
-const Instructions = "Orient before your first write: get_project_context(slug) for the project you're in (get_global_context across projects, list_projects to find a slug). " +
-	"Flightdeck is the shared memory for projects: what each one is, what's open, what was decided and why. " +
-	"Keep it fresh as you work: create_item for new tasks/bugs/ideas, update_item to move status, log_activity for decisions and progress — capture the why. " +
-	"Search before filing what may exist. Date-bound work gets due_at (get_agenda shows what's due). " +
+const Instructions = "Orient before your first write: get_project_context(slug) (get_global_context across projects; list_projects finds slugs). " +
+	"Flightdeck is shared project memory: what each one is, what's open, what was decided and why. " +
+	"Keep it fresh: create_item for new tasks/bugs/ideas, update_item to move status, log_activity for decisions and progress, with the why. " +
+	"List, search and write replies are lean; get_item(ref) has the whole item. " +
+	"Search before filing what may exist. Dated work gets due_at (see get_agenda). " +
 	"Durable facts go in type=reference items, not the summary; summaries describe state. " +
 	"Before you finish, call record_context_impact once: did the context help, hurt, or neither? neutral is valid."
 
@@ -343,6 +344,10 @@ func verbosityOf(p *string) service.Verbosity {
 	return service.VerbosityCompact
 }
 
+// verbosityBrief is list_items' titles-only verbosity. Tools that do not know
+// it treat it as compact (verbosityOf), so it is safe to send anywhere.
+const verbosityBrief = "brief"
+
 // --- tool I/O types ---
 
 type listProjectsIn struct {
@@ -372,7 +377,7 @@ type searchIn struct {
 	Project   *string `json:"project,omitempty" jsonschema:"limit to a project slug"`
 	Type      *string `json:"type,omitempty" jsonschema:"limit items to a type: task|bug|idea|note|reference"`
 	Limit     *int    `json:"limit,omitempty" jsonschema:"max item matches (default 25)"`
-	Verbosity *string `json:"verbosity,omitempty" jsonschema:"compact (default) | full"`
+	Verbosity *string `json:"verbosity,omitempty" jsonschema:"compact (default: lean rows, bodies truncated, acceptance checklist as counts, activity without uuids) | full (whole records, untruncated)"`
 }
 
 type listItemsIn struct {
@@ -385,7 +390,7 @@ type listItemsIn struct {
 	DueBefore    *string `json:"due_before,omitempty" jsonschema:"only dated items due on or before this (RFC3339 or YYYY-MM-DD)"`
 	Limit        *int    `json:"limit,omitempty" jsonschema:"page size (default 50, max 500)"`
 	Cursor       *int    `json:"cursor,omitempty" jsonschema:"offset cursor from a prior page's next_offset"`
-	Verbosity    *string `json:"verbosity,omitempty" jsonschema:"compact (default; bodies truncated) | full"`
+	Verbosity    *string `json:"verbosity,omitempty" jsonschema:"compact (default: lean rows, bodies truncated, acceptance checklist as counts) | brief (titles only: ref, title, status, priority, type, tags, due_at) | full (whole records, untruncated)"`
 }
 
 type getItemIn struct {
@@ -434,11 +439,37 @@ type agendaIn struct {
 	Days *int `json:"days,omitempty" jsonschema:"horizon in days (default 7, max 90)"`
 }
 
+// ackVerbosity is the verbosity argument of the write tools. It is a separate
+// embedded field, not part of createItemIn, so create_items takes it once for
+// the batch instead of once per item.
+type ackVerbosity struct {
+	Verbosity *string `json:"verbosity,omitempty" jsonschema:"compact (default: an acknowledgement without the text you sent) | full (the whole stored record)"`
+}
+
+// full reports whether the caller asked for the whole stored record.
+func (v ackVerbosity) full() bool {
+	return verbosityOf(v.Verbosity) == service.VerbosityFull
+}
+
+type createItemToolIn struct {
+	createItemIn
+	ackVerbosity
+}
+
+type updateItemToolIn struct {
+	updateItemIn
+	ackVerbosity
+}
+
 type createItemsIn struct {
 	Items []createItemIn `json:"items" jsonschema:"items to create in one call"`
+	ackVerbosity
 }
 type createItemsOut struct {
 	Items []dto.Item `json:"items"`
+}
+type createItemsAckOut struct {
+	Items []dto.ItemAck `json:"items"`
 }
 
 type logActivityIn struct {
@@ -448,6 +479,7 @@ type logActivityIn struct {
 	Body       string         `json:"body" jsonschema:"the note — capture the why, not just the what"`
 	Confidence *string        `json:"confidence,omitempty" jsonschema:"unspecified|inferred|confirmed — mark human-confirmed ground truth vs agent-inferred claims"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
+	ackVerbosity
 }
 
 type recordContextImpactIn struct {
@@ -530,6 +562,7 @@ type completeItemIn struct {
 	Item    string  `json:"item" jsonschema:"item UUID or short ref (e.g. finforge-42) to close"`
 	Why     string  `json:"why" jsonschema:"the decision/outcome to record — why this is done, captured as a decision activity"`
 	Summary *string `json:"summary,omitempty" jsonschema:"optional refreshed project summary to set in the same call"`
+	ackVerbosity
 }
 
 type unlinkItemsIn struct {
@@ -571,37 +604,37 @@ func (h *handlers) register(s *mcpsdk.Server) {
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "search",
-		Description: "Search items and activity. Blends exact full-text, any-term (most words match), and semantic (meaning-based, vector) recall; short queries fall back to trigram for typos/fragments.",
+		Description: "Search items and activity. Blends exact full-text, any-term (most words match), and semantic (meaning-based, vector) recall; short queries fall back to trigram for typos/fragments. Item hits are lean rows (ref, type, title, truncated body, status, priority, tags, updated_at, due_at/recur/assignee/external_ref/metadata when set, source when it is not 'agent' (manual|bug_reporter|capture|api), acceptance_total + acceptance_unmet counts instead of the checklist); activity hits carry item_id, kind, actor, truncated body, created_at, confidence/metadata when set (and project_id unless you passed project). Pass the ref to get_item for the whole item; verbosity=full returns whole records (uuid, project_id, version, checklist, untruncated bodies).",
 	}, h.search)
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "list_items",
-		Description: "List items with optional filters (project, status, type, assignee, tag, updated_since).",
+		Description: "List items with optional filters (project, status, type, assignee, tag, updated_since, due_before). Rows are lean by default: ref, type, title, truncated body, status, priority, tags, updated_at, due_at/recur/assignee/external_ref/metadata when set, source when it is not 'agent' (manual|bug_reporter|capture|api), and acceptance_total + acceptance_unmet counts instead of the checklist. verbosity=brief returns titles only (ref, title, status, priority, type, tags, due_at) for 'is this already filed' scans; verbosity=full returns whole records (uuid, project_id, version, position, source, created_at, checklist, untruncated bodies). Every tool takes the ref; get_item returns one whole item.",
 	}, h.listItems)
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "get_item",
-		Description: "Fetch a single item by UUID.",
+		Description: "Fetch a single whole item by UUID or short ref (e.g. finforge-42): full body, acceptance checklist, version, attachments. The call to make before working on an item found through list_items or search.",
 	}, h.getItem)
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "create_item",
-		Description: "Create an item (task/bug/idea/note/reference) under a project. reference = durable facts (specs, account/vehicle details, dossiers), not work: excluded from counts and open items, surfaced in get_project_context.reference and search. Also appends a 'created' activity.",
+		Description: "Create an item (task/bug/idea/note/reference) under a project. reference = durable facts (specs, account/vehicle details, dossiers), not work: excluded from counts and open items, surfaced in get_project_context.reference and search. Also appends a 'created' activity. Returns an acknowledgement, not an echo: id, ref, title, type, status, priority, version, plus due_at, recur and acceptance_total/acceptance_unmet when set. verbosity=full returns the whole stored item.",
 	}, h.createItem)
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "create_items",
-		Description: "Create several items in one call (e.g. file a batch of tasks). Types: task|bug|idea|note|reference (reference = durable facts, not work). Each gets its own 'created' activity and event.",
+		Description: "Create several items in one call (e.g. file a batch of tasks). Types: task|bug|idea|note|reference (reference = durable facts, not work). Each gets its own 'created' activity and event. Returns one acknowledgement per item, in input order (id, ref, title, type, status, priority, version, plus due_at, recur and acceptance counts when set); verbosity=full returns the whole stored items.",
 	}, h.createItems)
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "update_item",
-		Description: "Update an item (type=reference reclassifies it as a durable fact, not work). A status change automatically appends a 'status_change' activity. Moving a recurring item (recur set) to done spawns its successor, returned as 'spawned'.",
+		Description: "Update an item (type=reference reclassifies it as a durable fact, not work). A status change automatically appends a 'status_change' activity. Moving a recurring item (recur set) to done spawns its successor, returned as 'spawned'. Returns an acknowledgement, not an echo: id, ref, title, type, status, priority, the new version, plus due_at, recur, acceptance_total/acceptance_unmet, spawned and nudges when present. verbosity=full returns the whole stored item.",
 	}, h.updateItem)
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "log_activity",
-		Description: "Record a decision/progress/comment — the freshness flywheel. Capture the why.",
+		Description: "Record a decision/progress/comment — the freshness flywheel. Capture the why. Returns an acknowledgement (id, kind, actor, created_at, item_id when attached to an item); verbosity=full returns the whole stored activity.",
 	}, h.logActivity)
 
 	addTool(h, s, &mcpsdk.Tool{
@@ -631,7 +664,7 @@ func (h *handlers) register(s *mcpsdk.Server) {
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "complete_item",
-		Description: "Close an item in one call: mark it done, record the why as a decision, and optionally refresh the project summary. The unit of work an agent actually finishes. A recurring item (recur set) spawns its successor, returned as 'spawned' — a free-text rule's successor has no due date, so set it.",
+		Description: "Close an item in one call: mark it done, record the why as a decision, and optionally refresh the project summary. The unit of work an agent actually finishes. A recurring item (recur set) spawns its successor, returned as 'spawned' — a free-text rule's successor has no due date, so set it. Returns the same acknowledgement as update_item (id, ref, title, type, status, priority, version, plus spawned and nudges when present); verbosity=full returns the whole stored item.",
 	}, h.completeItem)
 
 	addTool(h, s, &mcpsdk.Tool{
@@ -742,6 +775,9 @@ func (h *handlers) getGlobalContext(ctx context.Context, _ *mcpsdk.CallToolReque
 	return bundle, nil
 }
 
+// search is lean by default: item hits as lean rows and activity hits without
+// uuids (see dto.Item.Lean and dto.Activity.Hit). verbosity=full returns the
+// whole records, exactly as REST /search does.
 func (h *handlers) search(ctx context.Context, _ *mcpsdk.CallToolRequest, in searchIn) (dto.SearchResults, error) {
 	projectID, err := h.optProject(ctx, in.Project)
 	if err != nil {
@@ -752,10 +788,15 @@ func (h *handlers) search(ctx context.Context, _ *mcpsdk.CallToolRequest, in sea
 		l := int32(*in.Limit)
 		lim = &l
 	}
-	itemMax, actMax := service.BodyLimits(verbosityOf(in.Verbosity))
+	v := verbosityOf(in.Verbosity)
+	itemMax, actMax := service.BodyLimits(v)
 	items, acts, err := h.svc.SearchSmart(ctx, in.Query, projectID, optStr(in.Type), lim, itemMax, actMax)
 	if err != nil {
 		return dto.SearchResults{}, err
+	}
+	if v == service.VerbosityCompact {
+		items = dto.LeanItems(items)
+		acts = dto.HitActivities(acts, projectID.Valid)
 	}
 	return dto.SearchResults{
 		Query:    in.Query,
@@ -820,8 +861,18 @@ func (h *handlers) listItems(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 		n := offset + limit
 		next = &n
 	}
-	itemMax, _ := service.BodyLimits(verbosityOf(in.Verbosity))
-	return dto.ItemsPage{Items: dto.ToItemsTrunc(items, itemMax), NextOffset: next}, nil
+	// Lean rows by default, titles only on verbosity=brief, whole records on
+	// verbosity=full (the shape REST /items returns).
+	v := verbosityOf(in.Verbosity)
+	itemMax, _ := service.BodyLimits(v)
+	out := dto.ToItemsTrunc(items, itemMax)
+	switch {
+	case in.Verbosity != nil && *in.Verbosity == verbosityBrief:
+		out = dto.BriefItems(out)
+	case v == service.VerbosityCompact:
+		out = dto.LeanItems(out)
+	}
+	return dto.ItemsPage{Items: out, NextOffset: next}, nil
 }
 
 func (h *handlers) getItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in getItemIn) (dto.Item, error) {
@@ -836,16 +887,26 @@ func (h *handlers) getItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in ge
 	return h.svc.ItemDetail(ctx, item), nil
 }
 
-func (h *handlers) createItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in createItemIn) (dto.Item, error) {
-	p, err := h.createItemParams(ctx, in)
+// itemWriteOut renders a written item for the caller: an acknowledgement by
+// default, the whole record on verbosity=full. Every item write tool returns
+// through it, so they cannot drift apart.
+func itemWriteOut(item dto.Item, v ackVerbosity) any {
+	if v.full() {
+		return item
+	}
+	return dto.ToItemAck(item)
+}
+
+func (h *handlers) createItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in createItemToolIn) (any, error) {
+	p, err := h.createItemParams(ctx, in.createItemIn)
 	if err != nil {
-		return dto.Item{}, err
+		return nil, err
 	}
 	item, err := h.svc.CreateItem(ctx, p, auth.Actor(ctx))
 	if err != nil {
-		return dto.Item{}, err
+		return nil, err
 	}
-	return dto.ToItem(item), nil
+	return itemWriteOut(dto.ToItem(item), in.ackVerbosity), nil
 }
 
 // createItemParams validates one create_item input and turns it into the
@@ -883,36 +944,40 @@ func (h *handlers) createItemParams(ctx context.Context, in createItemIn) (store
 	}, nil
 }
 
-func (h *handlers) createItems(ctx context.Context, _ *mcpsdk.CallToolRequest, in createItemsIn) (createItemsOut, error) {
+func (h *handlers) createItems(ctx context.Context, _ *mcpsdk.CallToolRequest, in createItemsIn) (any, error) {
 	if len(in.Items) == 0 {
-		return createItemsOut{}, fmt.Errorf("items is required")
+		return nil, fmt.Errorf("items is required")
 	}
 	params := make([]store.CreateItemParams, 0, len(in.Items))
 	for _, it := range in.Items {
 		p, err := h.createItemParams(ctx, it)
 		if err != nil {
-			return createItemsOut{}, err
+			return nil, err
 		}
 		params = append(params, p)
 	}
 	created, err := h.svc.BulkCreateItems(ctx, params, auth.Actor(ctx))
 	if err != nil {
-		return createItemsOut{Items: dto.ToItems(created)}, err
+		return nil, err
 	}
-	return createItemsOut{Items: dto.ToItems(created)}, nil
+	items := dto.ToItems(created)
+	if in.full() {
+		return createItemsOut{Items: items}, nil
+	}
+	return createItemsAckOut{Items: dto.ToItemAcks(items)}, nil
 }
 
-func (h *handlers) updateItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in updateItemIn) (dto.Item, error) {
+func (h *handlers) updateItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in updateItemToolIn) (any, error) {
 	if err := service.ValidateItemFields(in.Type, in.Status, in.Priority); err != nil {
-		return dto.Item{}, err
+		return nil, err
 	}
 	recur, clearRecur, err := service.RecurParam(in.Recur)
 	if err != nil {
-		return dto.Item{}, err
+		return nil, err
 	}
 	id, err := h.resolveItemRef(ctx, in.ID)
 	if err != nil {
-		return dto.Item{}, err
+		return nil, err
 	}
 	var expectedVersion *int32
 	if in.ExpectedVersion != nil {
@@ -922,7 +987,7 @@ func (h *handlers) updateItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	// due_at: absent leaves it, "" clears it, a value replaces it.
 	dueAt, clearDue, err := service.DueParam(in.DueAt)
 	if err != nil {
-		return dto.Item{}, err
+		return nil, err
 	}
 	w, err := h.svc.UpdateItemResult(ctx, store.UpdateItemParams{
 		ID:       id,
@@ -946,27 +1011,27 @@ func (h *handlers) updateItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		ClearRecur: clearRecur,
 	}, auth.Actor(ctx))
 	if err != nil {
-		return dto.Item{}, err
+		return nil, err
 	}
-	return w.DTO(), nil
+	return itemWriteOut(w.DTO(), in.ackVerbosity), nil
 }
 
-func (h *handlers) logActivity(ctx context.Context, _ *mcpsdk.CallToolRequest, in logActivityIn) (dto.Activity, error) {
+func (h *handlers) logActivity(ctx context.Context, _ *mcpsdk.CallToolRequest, in logActivityIn) (any, error) {
 	if err := service.ValidateActivityKind(&in.Kind); err != nil {
-		return dto.Activity{}, err
+		return nil, err
 	}
 	if err := service.ValidateConfidence(in.Confidence); err != nil {
-		return dto.Activity{}, err
+		return nil, err
 	}
 	projectID, err := h.resolveProject(ctx, in.Project)
 	if err != nil {
-		return dto.Activity{}, err
+		return nil, err
 	}
 	var itemID pgtype.UUID
 	if in.Item != nil && *in.Item != "" {
 		id, err := h.resolveItemRef(ctx, *in.Item)
 		if err != nil {
-			return dto.Activity{}, err
+			return nil, err
 		}
 		itemID = store.PgUUID(id)
 	}
@@ -981,9 +1046,13 @@ func (h *handlers) logActivity(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 		Metadata:   metaJSON(in.Metadata),
 	})
 	if err != nil {
-		return dto.Activity{}, err
+		return nil, err
 	}
-	return dto.ToActivity(row), nil
+	act := dto.ToActivity(row)
+	if in.full() {
+		return act, nil
+	}
+	return dto.ToActivityAck(act), nil
 }
 
 func (h *handlers) recordContextImpact(ctx context.Context, _ *mcpsdk.CallToolRequest, in recordContextImpactIn) (dto.ContextImpactEvent, error) {
@@ -1085,10 +1154,10 @@ func (h *handlers) resolveProjectTool(ctx context.Context, _ *mcpsdk.CallToolReq
 	return dto.ToProject(p), nil
 }
 
-func (h *handlers) completeItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in completeItemIn) (dto.Item, error) {
+func (h *handlers) completeItem(ctx context.Context, _ *mcpsdk.CallToolRequest, in completeItemIn) (any, error) {
 	id, err := h.resolveItemRef(ctx, in.Item)
 	if err != nil {
-		return dto.Item{}, err
+		return nil, err
 	}
 	var summary string
 	if in.Summary != nil {
@@ -1096,9 +1165,9 @@ func (h *handlers) completeItem(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 	}
 	w, err := h.svc.CompleteItemResult(ctx, id, in.Why, summary, auth.Actor(ctx))
 	if err != nil {
-		return dto.Item{}, err
+		return nil, err
 	}
-	return w.DTO(), nil
+	return itemWriteOut(w.DTO(), in.ackVerbosity), nil
 }
 
 type projectWithNudges struct {

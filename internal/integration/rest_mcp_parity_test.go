@@ -248,9 +248,13 @@ func TestMCPCreateItemAndBatchAgree(t *testing.T) {
 		Recur                                *string
 		AcceptanceCriteria                   []map[string]any `json:"acceptance_criteria"`
 	}
-	single := toolJSON[created](t, callTool(t, srv.URL, "create_item", args("one")))
+	// verbosity=full: this test compares the whole stored records (the default
+	// reply is an acknowledgement, pinned in mcp_lean_shapes_test.go).
+	one := args("one")
+	one["verbosity"] = "full"
+	single := toolJSON[created](t, callTool(t, srv.URL, "create_item", one))
 	batch := toolJSON[struct{ Items []created }](t, callTool(t, srv.URL, "create_items", map[string]any{
-		"items": []map[string]any{args("two"), args("three")},
+		"items": []map[string]any{args("two"), args("three")}, "verbosity": "full",
 	}))
 	if len(batch.Items) != 2 {
 		t.Fatalf("create_items returned %d items, want 2", len(batch.Items))
