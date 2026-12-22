@@ -55,6 +55,9 @@ type createActivityReq struct {
 	Body       *string         `json:"body"`
 	Confidence *string         `json:"confidence"`
 	Metadata   json.RawMessage `json:"metadata"`
+	// IdempotencyKey makes the write safe to retry: a repeat with the same
+	// key (per project and API key) returns the first row.
+	IdempotencyKey *string `json:"idempotency_key"`
 }
 
 func (s *Server) createActivity(w http.ResponseWriter, r *http.Request) {
@@ -87,13 +90,14 @@ func (s *Server) createActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := auth.Actor(r.Context())
 	row, err := s.Svc.LogActivity(r.Context(), store.CreateActivityParams{
-		ProjectID:  projectID,
-		ItemID:     itemUUID,
-		Kind:       req.Kind,
-		Actor:      &actor,
-		Body:       req.Body,
-		Confidence: req.Confidence,
-		Metadata:   req.Metadata,
+		ProjectID:      projectID,
+		ItemID:         itemUUID,
+		Kind:           req.Kind,
+		Actor:          &actor,
+		Body:           req.Body,
+		Confidence:     req.Confidence,
+		Metadata:       req.Metadata,
+		IdempotencyKey: req.IdempotencyKey,
 	})
 	if err != nil {
 		writeDBError(w, err)

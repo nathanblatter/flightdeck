@@ -121,6 +121,36 @@ func (q *Queries) GetItemByIdempotencyKey(ctx context.Context, arg GetItemByIdem
 	return i, err
 }
 
+const getItemRefByValue = `-- name: GetItemRefByValue :one
+SELECT id, item_id, kind, ref, label, created_at FROM item_refs
+WHERE item_id = $1 AND kind = $2 AND ref = $3
+ORDER BY created_at
+LIMIT 1
+`
+
+type GetItemRefByValueParams struct {
+	ItemID uuid.UUID `json:"item_id"`
+	Kind   string    `json:"kind"`
+	Ref    string    `json:"ref"`
+}
+
+// The existing ref with this (item, kind, ref), if any: add_item_ref returns it
+// instead of inserting a duplicate. Oldest first, in case duplicates written
+// before flightdeck-126 exist.
+func (q *Queries) GetItemRefByValue(ctx context.Context, arg GetItemRefByValueParams) (ItemRef, error) {
+	row := q.db.QueryRow(ctx, getItemRefByValue, arg.ItemID, arg.Kind, arg.Ref)
+	var i ItemRef
+	err := row.Scan(
+		&i.ID,
+		&i.ItemID,
+		&i.Kind,
+		&i.Ref,
+		&i.Label,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const listItemRefs = `-- name: ListItemRefs :many
 SELECT id, item_id, kind, ref, label, created_at FROM item_refs WHERE item_id = $1 ORDER BY created_at
 `
@@ -153,7 +183,7 @@ func (q *Queries) ListItemRefs(ctx context.Context, itemID uuid.UUID) ([]ItemRef
 }
 
 const listRejectedByProject = `-- name: ListRejectedByProject :many
-SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence FROM activity
+SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence, idempotency_key FROM activity
 WHERE project_id = $1 AND kind = 'rejected'
 ORDER BY created_at DESC
 LIMIT $2
@@ -184,6 +214,7 @@ func (q *Queries) ListRejectedByProject(ctx context.Context, arg ListRejectedByP
 			&i.CreatedAt,
 			&i.Search,
 			&i.Confidence,
+			&i.IdempotencyKey,
 		); err != nil {
 			return nil, err
 		}
@@ -193,4 +224,16 @@ func (q *Queries) ListRejectedByProject(ctx context.Context, arg ListRejectedByP
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockItemRow = `-- name: LockItemRow :exec
+SELECT 1 FROM items WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Serialises add_item_ref per item so the check-then-insert is race-free
+// without a unique constraint (item_refs may already hold duplicates). No
+// deleted_at filter: refs could always be added to any existing item row.
+func (q *Queries) LockItemRow(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockItemRow, id)
+	return err
 }

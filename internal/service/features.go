@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"flightdeck/internal/dto"
@@ -202,7 +204,10 @@ func (s *Service) CompleteItem(ctx context.Context, itemID uuid.UUID, why, summa
 func (s *Service) CompleteItemResult(ctx context.Context, itemID uuid.UUID, why, summary string, actor string) (ItemWrite, error) {
 	var w ItemWrite
 	err := s.St.WithTx(ctx, func(q *store.Queries) error {
-		prev, err := q.GetItem(ctx, itemID)
+		// Locked so overlapping completions run one after the other: the
+		// second sees the item done, logs no second status_change and spawns
+		// no second successor (flightdeck-126).
+		prev, err := q.GetItemForUpdate(ctx, itemID)
 		if err != nil {
 			return err
 		}
@@ -222,7 +227,20 @@ func (s *Service) CompleteItemResult(ctx context.Context, itemID uuid.UUID, why,
 				return err
 			}
 		}
-		if why != "" {
+		logWhy := why != ""
+		if logWhy && prev.Status == "done" {
+			// A retry of a completion that already landed: the why is on the
+			// item already, so don't log it twice. A new why on a done item
+			// is still recorded.
+			seen, err := q.ItemHasActivity(ctx, store.ItemHasActivityParams{
+				ItemID: store.PgUUID(itemID), Kind: "decision", Body: why,
+			})
+			if err != nil {
+				return err
+			}
+			logWhy = !seen
+		}
+		if logWhy {
 			row, err := q.CreateActivity(ctx, store.CreateActivityParams{
 				ProjectID: updated.ProjectID,
 				ItemID:    store.PgUUID(itemID),
@@ -278,15 +296,35 @@ func (s *Service) ListLinks(ctx context.Context, itemID uuid.UUID) ([]store.Item
 }
 
 // AddItemRef grounds an item to a code coordinate (commit/file/pr/branch/url).
+// It is idempotent on (item, kind, ref): adding a ref the item already has
+// returns the existing one unchanged (label included), so a retried call
+// does not duplicate it. The item row is locked for the check-then-insert,
+// which keeps two concurrent adds of the same ref to one row.
 func (s *Service) AddItemRef(ctx context.Context, itemID uuid.UUID, kind, ref, label string) (store.ItemRef, error) {
-	var k, l *string
-	if kind != "" {
-		k = &kind
+	if kind == "" {
+		kind = "url" // the column default, spelled out so the lookup matches it
 	}
+	var l *string
 	if label != "" {
 		l = &label
 	}
-	return s.St.CreateItemRef(ctx, store.CreateItemRefParams{ItemID: itemID, Kind: k, Ref: ref, Label: l})
+	var out store.ItemRef
+	err := s.St.WithTx(ctx, func(q *store.Queries) error {
+		if err := q.LockItemRow(ctx, itemID); err != nil {
+			return err
+		}
+		existing, err := q.GetItemRefByValue(ctx, store.GetItemRefByValueParams{ItemID: itemID, Kind: kind, Ref: ref})
+		if err == nil {
+			out = existing
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		out, err = q.CreateItemRef(ctx, store.CreateItemRefParams{ItemID: itemID, Kind: &kind, Ref: ref, Label: l})
+		return err
+	})
+	return out, err
 }
 
 // ListItemRefs returns an item's code references.

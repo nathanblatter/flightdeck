@@ -15,7 +15,7 @@ import (
 )
 
 const createActivity = `-- name: CreateActivity :one
-INSERT INTO activity (project_id, item_id, kind, actor, body, metadata, confidence)
+INSERT INTO activity (project_id, item_id, kind, actor, body, metadata, confidence, idempotency_key)
 VALUES (
     $1,
     $2,
@@ -23,19 +23,21 @@ VALUES (
     COALESCE($4::text, ''),
     COALESCE($5::text, ''),
     COALESCE($6::jsonb, '{}'),
-    COALESCE($7::text, 'unspecified')
+    COALESCE($7::text, 'unspecified'),
+    $8
 )
-RETURNING id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence
+RETURNING id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence, idempotency_key
 `
 
 type CreateActivityParams struct {
-	ProjectID  uuid.UUID   `json:"project_id"`
-	ItemID     pgtype.UUID `json:"item_id"`
-	Kind       *string     `json:"kind"`
-	Actor      *string     `json:"actor"`
-	Body       *string     `json:"body"`
-	Metadata   []byte      `json:"metadata"`
-	Confidence *string     `json:"confidence"`
+	ProjectID      uuid.UUID   `json:"project_id"`
+	ItemID         pgtype.UUID `json:"item_id"`
+	Kind           *string     `json:"kind"`
+	Actor          *string     `json:"actor"`
+	Body           *string     `json:"body"`
+	Metadata       []byte      `json:"metadata"`
+	Confidence     *string     `json:"confidence"`
+	IdempotencyKey *string     `json:"idempotency_key"`
 }
 
 func (q *Queries) CreateActivity(ctx context.Context, arg CreateActivityParams) (Activity, error) {
@@ -47,6 +49,7 @@ func (q *Queries) CreateActivity(ctx context.Context, arg CreateActivityParams) 
 		arg.Body,
 		arg.Metadata,
 		arg.Confidence,
+		arg.IdempotencyKey,
 	)
 	var i Activity
 	err := row.Scan(
@@ -60,12 +63,66 @@ func (q *Queries) CreateActivity(ctx context.Context, arg CreateActivityParams) 
 		&i.CreatedAt,
 		&i.Search,
 		&i.Confidence,
+		&i.IdempotencyKey,
 	)
 	return i, err
 }
 
+const getActivityByIdempotencyKey = `-- name: GetActivityByIdempotencyKey :one
+SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence, idempotency_key FROM activity
+WHERE project_id = $1 AND actor = $2 AND idempotency_key = $3
+`
+
+type GetActivityByIdempotencyKeyParams struct {
+	ProjectID      uuid.UUID `json:"project_id"`
+	Actor          string    `json:"actor"`
+	IdempotencyKey *string   `json:"idempotency_key"`
+}
+
+// A log_activity retry key is scoped to the project and the actor (the API
+// key name), matching the unique index from migration 26.
+func (q *Queries) GetActivityByIdempotencyKey(ctx context.Context, arg GetActivityByIdempotencyKeyParams) (Activity, error) {
+	row := q.db.QueryRow(ctx, getActivityByIdempotencyKey, arg.ProjectID, arg.Actor, arg.IdempotencyKey)
+	var i Activity
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.ItemID,
+		&i.Kind,
+		&i.Actor,
+		&i.Body,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.Search,
+		&i.Confidence,
+		&i.IdempotencyKey,
+	)
+	return i, err
+}
+
+const itemHasActivity = `-- name: ItemHasActivity :one
+SELECT EXISTS (
+    SELECT 1 FROM activity WHERE item_id = $1 AND kind = $2 AND body = $3
+)
+`
+
+type ItemHasActivityParams struct {
+	ItemID pgtype.UUID `json:"item_id"`
+	Kind   string      `json:"kind"`
+	Body   string      `json:"body"`
+}
+
+// Whether an item already carries an activity of this kind with this exact
+// body; complete_item uses it so a retried call does not log its decision twice.
+func (q *Queries) ItemHasActivity(ctx context.Context, arg ItemHasActivityParams) (bool, error) {
+	row := q.db.QueryRow(ctx, itemHasActivity, arg.ItemID, arg.Kind, arg.Body)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listActivity = `-- name: ListActivity :many
-SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence FROM activity
+SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence, idempotency_key FROM activity
 WHERE ($1::uuid IS NULL OR project_id = $1)
   AND ($2::uuid IS NULL OR item_id = $2)
   AND ($3::text IS NULL OR kind = $3)
@@ -108,6 +165,7 @@ func (q *Queries) ListActivity(ctx context.Context, arg ListActivityParams) ([]A
 			&i.CreatedAt,
 			&i.Search,
 			&i.Confidence,
+			&i.IdempotencyKey,
 		); err != nil {
 			return nil, err
 		}
@@ -120,7 +178,7 @@ func (q *Queries) ListActivity(ctx context.Context, arg ListActivityParams) ([]A
 }
 
 const listRecentDecisionsByProject = `-- name: ListRecentDecisionsByProject :many
-SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence FROM activity
+SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence, idempotency_key FROM activity
 WHERE project_id = $1 AND kind IN ('decision', 'status_change')
 ORDER BY created_at DESC
 LIMIT $2
@@ -151,6 +209,7 @@ func (q *Queries) ListRecentDecisionsByProject(ctx context.Context, arg ListRece
 			&i.CreatedAt,
 			&i.Search,
 			&i.Confidence,
+			&i.IdempotencyKey,
 		); err != nil {
 			return nil, err
 		}
@@ -163,7 +222,7 @@ func (q *Queries) ListRecentDecisionsByProject(ctx context.Context, arg ListRece
 }
 
 const searchActivity = `-- name: SearchActivity :many
-SELECT a.id, a.project_id, a.item_id, a.kind, a.actor, a.body, a.metadata, a.created_at, a.search, a.confidence, ts_rank(a.search, plainto_tsquery('english', $1)) AS rank
+SELECT a.id, a.project_id, a.item_id, a.kind, a.actor, a.body, a.metadata, a.created_at, a.search, a.confidence, a.idempotency_key, ts_rank(a.search, plainto_tsquery('english', $1)) AS rank
 FROM activity a
 WHERE a.search @@ plainto_tsquery('english', $1)
   AND ($2::uuid IS NULL OR a.project_id = $2)
@@ -180,17 +239,18 @@ type SearchActivityParams struct {
 }
 
 type SearchActivityRow struct {
-	ID         uuid.UUID       `json:"id"`
-	ProjectID  uuid.UUID       `json:"project_id"`
-	ItemID     pgtype.UUID     `json:"item_id"`
-	Kind       string          `json:"kind"`
-	Actor      string          `json:"actor"`
-	Body       string          `json:"body"`
-	Metadata   json.RawMessage `json:"metadata"`
-	CreatedAt  time.Time       `json:"created_at"`
-	Search     interface{}     `json:"search"`
-	Confidence string          `json:"confidence"`
-	Rank       float32         `json:"rank"`
+	ID             uuid.UUID       `json:"id"`
+	ProjectID      uuid.UUID       `json:"project_id"`
+	ItemID         pgtype.UUID     `json:"item_id"`
+	Kind           string          `json:"kind"`
+	Actor          string          `json:"actor"`
+	Body           string          `json:"body"`
+	Metadata       json.RawMessage `json:"metadata"`
+	CreatedAt      time.Time       `json:"created_at"`
+	Search         interface{}     `json:"search"`
+	Confidence     string          `json:"confidence"`
+	IdempotencyKey *string         `json:"idempotency_key"`
+	Rank           float32         `json:"rank"`
 }
 
 func (q *Queries) SearchActivity(ctx context.Context, arg SearchActivityParams) ([]SearchActivityRow, error) {
@@ -213,6 +273,7 @@ func (q *Queries) SearchActivity(ctx context.Context, arg SearchActivityParams) 
 			&i.CreatedAt,
 			&i.Search,
 			&i.Confidence,
+			&i.IdempotencyKey,
 			&i.Rank,
 		); err != nil {
 			return nil, err
