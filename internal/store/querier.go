@@ -90,6 +90,8 @@ type Querier interface {
 	GetProjectBySlug(ctx context.Context, slug string) (Project, error)
 	GetSetting(ctx context.Context, key string) (Setting, error)
 	GetShareState(ctx context.Context, arg GetShareStateParams) (ProjectShareState, error)
+	// Same match rule as ListActiveWebhooksForEvent.
+	HasWebhookSubscriber(ctx context.Context, arg HasWebhookSubscriberParams) (bool, error)
 	// Upsert so marking a row 'failed' and later embedding it (or vice versa in a
 	// race) never errors.
 	InsertActivityEmbedding(ctx context.Context, arg InsertActivityEmbeddingParams) error
@@ -186,6 +188,17 @@ type Querier interface {
 	// bugs still sitting in backlog (never triaged) older than the cutoff.
 	ListUntriagedBugs(ctx context.Context, createdAt time.Time) ([]ListUntriagedBugsRow, error)
 	ListWebhooks(ctx context.Context) ([]Webhook, error)
+	LockWebhookSubscriptionsExclusive(ctx context.Context) error
+	// Subscription gate. Writers enqueue an outbox event only when a webhook
+	// subscribes (HasWebhookSubscriber), and they take this lock SHARED first;
+	// CreateWebhook's transaction takes it EXCLUSIVE. That orders every write
+	// against every webhook creation: a write that commits after a webhook's
+	// creation commits always sees the webhook. The check must be a separate
+	// statement after the lock: under READ COMMITTED a statement's snapshot is
+	// taken when it starts, so a lock taken inside the same statement would not
+	// make the new webhook visible. The key is an arbitrary constant private to
+	// this gate ('fdwebhk' as bytes).
+	LockWebhookSubscriptionsShared(ctx context.Context) error
 	// Park a poison item so the embedder stops retrying it. Guarded by the
 	// still-NULL check so a successful concurrent embed isn't clobbered.
 	MarkItemEmbeddingFailed(ctx context.Context, id uuid.UUID) error

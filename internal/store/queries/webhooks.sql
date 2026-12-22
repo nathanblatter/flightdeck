@@ -22,6 +22,31 @@ ORDER BY created_at;
 -- name: DeleteWebhook :exec
 DELETE FROM webhooks WHERE id = $1;
 
+-- Subscription gate. Writers enqueue an outbox event only when a webhook
+-- subscribes (HasWebhookSubscriber), and they take this lock SHARED first;
+-- CreateWebhook's transaction takes it EXCLUSIVE. That orders every write
+-- against every webhook creation: a write that commits after a webhook's
+-- creation commits always sees the webhook. The check must be a separate
+-- statement after the lock: under READ COMMITTED a statement's snapshot is
+-- taken when it starts, so a lock taken inside the same statement would not
+-- make the new webhook visible. The key is an arbitrary constant private to
+-- this gate ('fdwebhk' as bytes).
+
+-- name: LockWebhookSubscriptionsShared :exec
+SELECT pg_advisory_xact_lock_shared(28820911589320811);
+
+-- name: LockWebhookSubscriptionsExclusive :exec
+SELECT pg_advisory_xact_lock(28820911589320811);
+
+-- name: HasWebhookSubscriber :one
+-- Same match rule as ListActiveWebhooksForEvent.
+SELECT EXISTS (
+    SELECT 1 FROM webhooks
+    WHERE active = true
+      AND (project_id IS NULL OR project_id = sqlc.arg('project_id'))
+      AND (cardinality(events) = 0 OR sqlc.arg('event')::text = ANY(events))
+);
+
 -- --- durable outbox ---
 
 -- name: EnqueueWebhookEvent :one

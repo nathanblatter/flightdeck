@@ -95,6 +95,28 @@ func (q *Queries) EnqueueWebhookEvent(ctx context.Context, arg EnqueueWebhookEve
 	return i, err
 }
 
+const hasWebhookSubscriber = `-- name: HasWebhookSubscriber :one
+SELECT EXISTS (
+    SELECT 1 FROM webhooks
+    WHERE active = true
+      AND (project_id IS NULL OR project_id = $1)
+      AND (cardinality(events) = 0 OR $2::text = ANY(events))
+)
+`
+
+type HasWebhookSubscriberParams struct {
+	ProjectID pgtype.UUID `json:"project_id"`
+	Event     string      `json:"event"`
+}
+
+// Same match rule as ListActiveWebhooksForEvent.
+func (q *Queries) HasWebhookSubscriber(ctx context.Context, arg HasWebhookSubscriberParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasWebhookSubscriber, arg.ProjectID, arg.Event)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const leaseWebhookEvents = `-- name: LeaseWebhookEvents :many
 UPDATE webhook_events SET next_attempt_at = now() + interval '1 minute'
 WHERE id IN (
@@ -254,6 +276,34 @@ func (q *Queries) ListWebhooks(ctx context.Context) ([]Webhook, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockWebhookSubscriptionsExclusive = `-- name: LockWebhookSubscriptionsExclusive :exec
+SELECT pg_advisory_xact_lock(28820911589320811)
+`
+
+func (q *Queries) LockWebhookSubscriptionsExclusive(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockWebhookSubscriptionsExclusive)
+	return err
+}
+
+const lockWebhookSubscriptionsShared = `-- name: LockWebhookSubscriptionsShared :exec
+
+SELECT pg_advisory_xact_lock_shared(28820911589320811)
+`
+
+// Subscription gate. Writers enqueue an outbox event only when a webhook
+// subscribes (HasWebhookSubscriber), and they take this lock SHARED first;
+// CreateWebhook's transaction takes it EXCLUSIVE. That orders every write
+// against every webhook creation: a write that commits after a webhook's
+// creation commits always sees the webhook. The check must be a separate
+// statement after the lock: under READ COMMITTED a statement's snapshot is
+// taken when it starts, so a lock taken inside the same statement would not
+// make the new webhook visible. The key is an arbitrary constant private to
+// this gate ('fdwebhk' as bytes).
+func (q *Queries) LockWebhookSubscriptionsShared(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockWebhookSubscriptionsShared)
+	return err
 }
 
 const markWebhookEventDelivered = `-- name: MarkWebhookEventDelivered :exec

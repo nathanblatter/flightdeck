@@ -27,6 +27,14 @@ const (
 // transaction (transactional outbox) — so the event is committed atomically with
 // the originating write and a separate worker delivers it with retry. Failures
 // to even build the payload are swallowed: a webhook must never break a write.
+//
+// The outbox row is written only when some active webhook subscribes to this
+// project and event. Without that check every write left a row the worker
+// marked "delivered" to nobody (flightdeck-108). q must be a transaction's
+// Queries: the subscription lock it takes is transaction-scoped, and is what
+// keeps the check from racing a concurrent CreateWebhook (see
+// LockWebhookSubscriptionsShared). The SSE broadcast does not depend on
+// webhooks and always happens.
 func (s *Service) enqueue(ctx context.Context, q *store.Queries, projectID uuid.UUID, event string, data any) error {
 	payload, err := json.Marshal(map[string]any{
 		"event":      event,
@@ -46,12 +54,40 @@ func (s *Service) enqueue(ctx context.Context, q *store.Queries, projectID uuid.
 	if s.hub != nil {
 		s.hub.Broadcast(payload)
 	}
+	if err := q.LockWebhookSubscriptionsShared(ctx); err != nil {
+		return err
+	}
+	subscribed, err := q.HasWebhookSubscriber(ctx, store.HasWebhookSubscriberParams{
+		ProjectID: store.PgUUID(projectID),
+		Event:     event,
+	})
+	if err != nil || !subscribed {
+		return err
+	}
 	_, err = q.EnqueueWebhookEvent(ctx, store.EnqueueWebhookEventParams{
 		ProjectID: store.PgUUID(projectID),
 		Event:     event,
 		Payload:   payload,
 	})
 	return err
+}
+
+// CreateWebhook registers a subscriber. It holds the subscription lock
+// exclusively while inserting, so it waits for writes already past their
+// subscriber check to commit, and every write that commits after it returns
+// sees the new webhook and enqueues for it. Events committed before the
+// webhook existed are not replayed to it.
+func (s *Service) CreateWebhook(ctx context.Context, p store.CreateWebhookParams) (store.Webhook, error) {
+	var hook store.Webhook
+	err := s.St.WithTx(ctx, func(q *store.Queries) error {
+		if err := q.LockWebhookSubscriptionsExclusive(ctx); err != nil {
+			return err
+		}
+		var err error
+		hook, err = q.CreateWebhook(ctx, p)
+		return err
+	})
+	return hook, err
 }
 
 // RunWebhookWorker drains the outbox on a ticker until ctx is cancelled.
@@ -85,8 +121,10 @@ func (s *Service) processWebhookBatch(ctx context.Context) {
 // deliverEvent fans one outbox event out to every currently-matching webhook.
 // Delivery is tracked per subscriber (delivered_hook_ids), so a retry only
 // re-POSTs to the hooks that failed — never duplicating to ones that already
-// ACKed. On full success (or no subscribers) the event is marked delivered;
-// otherwise it's rescheduled with exponential backoff until webhookMaxAttempts,
+// ACKed. On full success the event is marked delivered. An event whose
+// subscribers were all deleted after it was enqueued has no one left to deliver
+// to and is also marked delivered (it finishes rather than retrying forever).
+// On a failure it's rescheduled with exponential backoff until webhookMaxAttempts,
 // then parked (a distinct dead-letter state, not delivered).
 func (s *Service) deliverEvent(ctx context.Context, ev store.WebhookEvent) {
 	hooks, err := s.St.ListActiveWebhooksForEvent(ctx, store.ListActiveWebhooksForEventParams{
