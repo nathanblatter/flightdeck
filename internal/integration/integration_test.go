@@ -7,7 +7,10 @@ package integration
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -59,6 +62,21 @@ func mkItem(t testing.TB, svc *service.Service, p store.CreateItemParams, actor 
 	return it
 }
 
+// mkWebhook subscribes a webhook to every event of every project, so writes
+// enqueue outbox rows (with no subscriber nothing is enqueued, flightdeck-108).
+// The default URL is never reached by tests that don't run the worker.
+func mkWebhook(t testing.TB, svc *service.Service, url string) store.Webhook {
+	t.Helper()
+	if url == "" {
+		url = "http://127.0.0.1:1/unused"
+	}
+	h, err := svc.CreateWebhook(context.Background(), store.CreateWebhookParams{Url: url})
+	if err != nil {
+		t.Fatalf("create webhook: %v", err)
+	}
+	return h
+}
+
 func countRows(t testing.TB, st *store.Store, sql string, args ...any) int {
 	t.Helper()
 	var n int
@@ -93,6 +111,7 @@ func TestCreateItemSideEffects(t *testing.T) {
 	st, svc := setup(t)
 	ctx := context.Background()
 	p := mkProject(t, st, "alpha")
+	mkWebhook(t, svc, "")
 	item, err := svc.CreateItem(ctx, store.CreateItemParams{ProjectID: p.ID, Title: "task"}, "tester")
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -110,6 +129,7 @@ func TestStatusChange(t *testing.T) {
 	st, svc := setup(t)
 	ctx := context.Background()
 	p := mkProject(t, st, "alpha")
+	mkWebhook(t, svc, "")
 	item, _ := svc.CreateItem(ctx, store.CreateItemParams{ProjectID: p.ID, Title: "task"}, "tester")
 	done := "done"
 	if _, err := svc.UpdateItem(ctx, store.UpdateItemParams{ID: item.ID, Status: &done}, "tester"); err != nil {
@@ -213,6 +233,7 @@ func TestWebhookLeaseHidesEvent(t *testing.T) {
 	st, svc := setup(t)
 	ctx := context.Background()
 	p := mkProject(t, st, "alpha")
+	mkWebhook(t, svc, "")
 	mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "task"}, "tester") // enqueues item.created
 
 	leased, err := st.LeaseWebhookEvents(ctx, 10)
@@ -228,15 +249,40 @@ func TestWebhookLeaseHidesEvent(t *testing.T) {
 	}
 }
 
-// The worker delivers a due event and, with no subscribers, marks it delivered.
+// The worker POSTs a due event to its subscriber and marks it delivered.
 func TestWebhookWorkerDelivers(t *testing.T) {
 	st, svc := setup(t)
 	ctx := context.Background()
 	p := mkProject(t, st, "alpha")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer srv.Close()
+	mkWebhook(t, svc, srv.URL)
 	mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "task"}, "tester")
 
 	svc.RunWebhookWorkerOnce(ctx)
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("subscriber POSTs = %d, want 1", got)
+	}
 	if n := countRows(t, st, `SELECT count(*) FROM webhook_events WHERE delivered_at IS NOT NULL`); n != 1 {
+		t.Fatalf("delivered events = %d, want 1", n)
+	}
+}
+
+// An event whose only subscriber was deleted before delivery is finished as
+// delivered (nobody left to POST to) instead of retrying until parked.
+func TestWebhookWorkerSubscriberDeleted(t *testing.T) {
+	st, svc := setup(t)
+	ctx := context.Background()
+	p := mkProject(t, st, "alpha")
+	h := mkWebhook(t, svc, "")
+	mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "task"}, "tester")
+	if err := st.DeleteWebhook(ctx, h.ID); err != nil {
+		t.Fatalf("delete webhook: %v", err)
+	}
+
+	svc.RunWebhookWorkerOnce(ctx)
+	if n := countRows(t, st, `SELECT count(*) FROM webhook_events WHERE delivered_at IS NOT NULL AND attempts = 0`); n != 1 {
 		t.Fatalf("delivered events = %d, want 1", n)
 	}
 }

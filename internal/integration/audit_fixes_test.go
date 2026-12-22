@@ -88,9 +88,7 @@ func TestWebhookPerHookDelivery(t *testing.T) {
 	defer bad.Close()
 
 	for _, url := range []string{good.URL, bad.URL} {
-		if _, err := st.CreateWebhook(ctx, store.CreateWebhookParams{Url: url}); err != nil {
-			t.Fatalf("create webhook: %v", err)
-		}
+		mkWebhook(t, svc, url)
 	}
 	mkItem(t, svc, store.CreateItemParams{ProjectID: p.ID, Title: "task"}, "t")
 

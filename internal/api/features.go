@@ -239,7 +239,7 @@ func (s *Server) createWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 		projectID = store.PgUUID(p.ID)
 	}
-	hook, err := s.St.CreateWebhook(r.Context(), store.CreateWebhookParams{
+	hook, err := s.Svc.CreateWebhook(r.Context(), store.CreateWebhookParams{
 		Url:       req.URL,
 		ProjectID: projectID,
 		Secret:    req.Secret,

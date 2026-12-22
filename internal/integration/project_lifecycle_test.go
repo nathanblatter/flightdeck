@@ -49,6 +49,7 @@ func TestProjectLifecycleStatuses(t *testing.T) {
 func TestProjectStatusChangeLogsActivity(t *testing.T) {
 	st, svc := setup(t)
 	p := mkProject(t, st, "moved")
+	mkWebhook(t, svc, "")
 	setStatus(t, svc, "moved", "idea")
 	setStatus(t, svc, "moved", "idea")
 	setStatus(t, svc, "moved", "backlog")
