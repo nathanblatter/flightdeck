@@ -122,6 +122,12 @@ func (s *Service) createItemTx(ctx context.Context, q *store.Queries, p store.Cr
 	if err != nil {
 		return store.Item{}, err
 	}
+	// Creating an item straight into done is a transition into done too.
+	if item.Status == "done" {
+		if err := requireCriteriaMet(item); err != nil {
+			return store.Item{}, err
+		}
+	}
 	_, err = q.CreateActivity(ctx, store.CreateActivityParams{
 		ProjectID: item.ProjectID,
 		ItemID:    store.PgUUID(item.ID),
@@ -168,6 +174,9 @@ func (s *Service) UpdateItemResult(ctx context.Context, p store.UpdateItemParams
 			return ErrConflict
 		}
 		if err != nil {
+			return err
+		}
+		if err := checkClose(prev, w.Item); err != nil {
 			return err
 		}
 		if p.Status != nil && *p.Status != prev.Status {

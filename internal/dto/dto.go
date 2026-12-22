@@ -158,6 +158,19 @@ func toCriteria(raw json.RawMessage) ([]Criterion, int) {
 	return cs, unmet
 }
 
+// UnmetCriteria returns the text of every acceptance criterion not yet done,
+// in checklist order, and the checklist's total length. Malformed or empty
+// criteria count as no checklist, the same reading toCriteria gives the API.
+func UnmetCriteria(raw json.RawMessage) (unmet []string, total int) {
+	cs, _ := toCriteria(raw)
+	for _, c := range cs {
+		if !c.Done {
+			unmet = append(unmet, c.Text)
+		}
+	}
+	return unmet, len(cs)
+}
+
 func ToItem(i store.Item) Item { return ToItemTrunc(i, 0) }
 
 // ToItemTrunc converts an item, truncating the body to maxBody runes (0 = full).

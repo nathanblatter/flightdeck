@@ -212,6 +212,11 @@ func (s *Service) CompleteItemResult(ctx context.Context, itemID uuid.UUID, why,
 			return err
 		}
 		w.Item = updated
+		// Refused before anything else is written, so a refused close leaves
+		// no status_change, no decision, no summary change and no successor.
+		if err := checkClose(prev, updated); err != nil {
+			return err
+		}
 		if prev.Status != updated.Status {
 			if err := s.logStatusChange(ctx, q, prev, updated, actor); err != nil {
 				return err

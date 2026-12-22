@@ -182,9 +182,9 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-// writeDBError maps pgx.ErrNoRows to 404, a version conflict to 409, and
-// everything else to a generic 500. The real error is logged server-side
-// rather than leaked to the client.
+// writeDBError maps pgx.ErrNoRows to 404, a version conflict or a close with
+// unmet acceptance criteria to 409, and everything else to a generic 500. The
+// real error is logged server-side rather than leaked to the client.
 func writeDBError(w http.ResponseWriter, err error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "not found")
@@ -192,6 +192,11 @@ func writeDBError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, service.ErrConflict) {
 		writeError(w, http.StatusConflict, service.ErrConflict.Error())
+		return
+	}
+	if errors.Is(err, service.ErrUnmetCriteria) {
+		// The message names the unmet criteria; it is safe to show.
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	if errors.Is(err, service.ErrIdempotencyConflict) {
