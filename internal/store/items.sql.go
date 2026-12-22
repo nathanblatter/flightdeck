@@ -187,6 +187,51 @@ func (q *Queries) GetItemByRef(ctx context.Context, lower string) (Item, error) 
 	return i, err
 }
 
+const getItemForUpdate = `-- name: GetItemForUpdate :one
+SELECT id, project_id, type, title, body, status, priority, assignee, position, source, external_ref, tags, metadata, created_at, updated_at, closed_at, deleted_at, search, idempotency_key, acceptance_criteria, seq, ref, version, embedding, embedding_model, due_at, recur FROM items WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE
+`
+
+// Reads the row a status write is about to change and locks it until the
+// transaction ends, so two overlapping writes to one item run one after the
+// other and the second sees the first's result (flightdeck-126): a retried
+// completion of a recurring item cannot spawn a second successor. NO KEY
+// UPDATE is the lock an UPDATE of non-key columns takes anyway; it does not
+// block inserts of rows that reference the item (activity, links, refs).
+func (q *Queries) GetItemForUpdate(ctx context.Context, id uuid.UUID) (Item, error) {
+	row := q.db.QueryRow(ctx, getItemForUpdate, id)
+	var i Item
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Type,
+		&i.Title,
+		&i.Body,
+		&i.Status,
+		&i.Priority,
+		&i.Assignee,
+		&i.Position,
+		&i.Source,
+		&i.ExternalRef,
+		&i.Tags,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ClosedAt,
+		&i.DeletedAt,
+		&i.Search,
+		&i.IdempotencyKey,
+		&i.AcceptanceCriteria,
+		&i.Seq,
+		&i.Ref,
+		&i.Version,
+		&i.Embedding,
+		&i.EmbeddingModel,
+		&i.DueAt,
+		&i.Recur,
+	)
+	return i, err
+}
+
 const listAgendaItems = `-- name: ListAgendaItems :many
 SELECT i.id, i.project_id, i.type, i.title, i.body, i.status, i.priority, i.assignee, i.position, i.source, i.external_ref, i.tags, i.metadata, i.created_at, i.updated_at, i.closed_at, i.deleted_at, i.search, i.idempotency_key, i.acceptance_criteria, i.seq, i.ref, i.version, i.embedding, i.embedding_model, i.due_at, i.recur, p.slug AS project_slug,
        COALESCE((SELECT max(a.created_at) FROM activity a WHERE a.item_id = i.id), i.created_at)::timestamptz AS last_activity

@@ -1,6 +1,15 @@
 -- name: GetItem :one
 SELECT * FROM items WHERE id = $1 AND deleted_at IS NULL;
 
+-- name: GetItemForUpdate :one
+-- Reads the row a status write is about to change and locks it until the
+-- transaction ends, so two overlapping writes to one item run one after the
+-- other and the second sees the first's result (flightdeck-126): a retried
+-- completion of a recurring item cannot spawn a second successor. NO KEY
+-- UPDATE is the lock an UPDATE of non-key columns takes anyway; it does not
+-- block inserts of rows that reference the item (activity, links, refs).
+SELECT * FROM items WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE;
+
 -- name: GetItemByRef :one
 SELECT * FROM items WHERE lower(ref) = lower($1) AND deleted_at IS NULL;
 

@@ -14,16 +14,17 @@ import (
 )
 
 type Activity struct {
-	ID         uuid.UUID       `json:"id"`
-	ProjectID  uuid.UUID       `json:"project_id"`
-	ItemID     pgtype.UUID     `json:"item_id"`
-	Kind       string          `json:"kind"`
-	Actor      string          `json:"actor"`
-	Body       string          `json:"body"`
-	Metadata   json.RawMessage `json:"metadata"`
-	CreatedAt  time.Time       `json:"created_at"`
-	Search     interface{}     `json:"search"`
-	Confidence string          `json:"confidence"`
+	ID             uuid.UUID       `json:"id"`
+	ProjectID      uuid.UUID       `json:"project_id"`
+	ItemID         pgtype.UUID     `json:"item_id"`
+	Kind           string          `json:"kind"`
+	Actor          string          `json:"actor"`
+	Body           string          `json:"body"`
+	Metadata       json.RawMessage `json:"metadata"`
+	CreatedAt      time.Time       `json:"created_at"`
+	Search         interface{}     `json:"search"`
+	Confidence     string          `json:"confidence"`
+	IdempotencyKey *string         `json:"idempotency_key"`
 }
 
 type ActivityEmbedding struct {

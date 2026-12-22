@@ -149,7 +149,7 @@ func (q *Queries) GetShareState(ctx context.Context, arg GetShareStateParams) (P
 }
 
 const listActivityForSync = `-- name: ListActivityForSync :many
-SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence FROM activity WHERE project_id = $1 ORDER BY created_at
+SELECT id, project_id, item_id, kind, actor, body, metadata, created_at, search, confidence, idempotency_key FROM activity WHERE project_id = $1 ORDER BY created_at
 `
 
 func (q *Queries) ListActivityForSync(ctx context.Context, projectID uuid.UUID) ([]Activity, error) {
@@ -172,6 +172,7 @@ func (q *Queries) ListActivityForSync(ctx context.Context, projectID uuid.UUID) 
 			&i.CreatedAt,
 			&i.Search,
 			&i.Confidence,
+			&i.IdempotencyKey,
 		); err != nil {
 			return nil, err
 		}

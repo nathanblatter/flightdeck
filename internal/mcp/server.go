@@ -442,12 +442,13 @@ type createItemsOut struct {
 }
 
 type logActivityIn struct {
-	Project    string         `json:"project" jsonschema:"project slug"`
-	Item       *string        `json:"item,omitempty" jsonschema:"optional item UUID or short ref (e.g. finforge-42) this activity is about"`
-	Kind       string         `json:"kind" jsonschema:"decision|progress|status_change|comment|created|rejected — use 'rejected' for approaches tried and abandoned / out of scope"`
-	Body       string         `json:"body" jsonschema:"the note — capture the why, not just the what"`
-	Confidence *string        `json:"confidence,omitempty" jsonschema:"unspecified|inferred|confirmed — mark human-confirmed ground truth vs agent-inferred claims"`
-	Metadata   map[string]any `json:"metadata,omitempty"`
+	Project        string         `json:"project" jsonschema:"project slug"`
+	Item           *string        `json:"item,omitempty" jsonschema:"optional item UUID or short ref (e.g. finforge-42) this activity is about"`
+	Kind           string         `json:"kind" jsonschema:"decision|progress|status_change|comment|created|rejected — use 'rejected' for approaches tried and abandoned / out of scope"`
+	Body           string         `json:"body" jsonschema:"the note — capture the why, not just the what"`
+	Confidence     *string        `json:"confidence,omitempty" jsonschema:"unspecified|inferred|confirmed — mark human-confirmed ground truth vs agent-inferred claims"`
+	Metadata       map[string]any `json:"metadata,omitempty"`
+	IdempotencyKey *string        `json:"idempotency_key,omitempty" jsonschema:"supply a stable key to make the write safe to retry: a repeat with the same key (per project, for your API key) returns the first row instead of logging it twice"`
 }
 
 type recordContextImpactIn struct {
@@ -631,7 +632,7 @@ func (h *handlers) register(s *mcpsdk.Server) {
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "complete_item",
-		Description: "Close an item in one call: mark it done, record the why as a decision, and optionally refresh the project summary. The unit of work an agent actually finishes. A recurring item (recur set) spawns its successor, returned as 'spawned' — a free-text rule's successor has no due date, so set it.",
+		Description: "Close an item in one call: mark it done, record the why as a decision, and optionally refresh the project summary. The unit of work an agent actually finishes. Safe to retry: on an item already done, the same why is not logged twice. A recurring item (recur set) spawns its successor, returned as 'spawned' — a free-text rule's successor has no due date, so set it.",
 	}, h.completeItem)
 
 	addTool(h, s, &mcpsdk.Tool{
@@ -669,7 +670,7 @@ func (h *handlers) register(s *mcpsdk.Server) {
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "add_item_ref",
-		Description: "Ground an item to where it lives in code: a commit SHA, file path, PR, branch, or url.",
+		Description: "Ground an item to where it lives in code: a commit SHA, file path, PR, branch, or url. Safe to retry: adding a ref the item already has (same kind and ref) returns the existing one.",
 	}, h.addItemRef)
 
 	addTool(h, s, &mcpsdk.Tool{
@@ -973,13 +974,14 @@ func (h *handlers) logActivity(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 	}
 	actor := auth.Actor(ctx)
 	row, err := h.svc.LogActivity(ctx, store.CreateActivityParams{
-		ProjectID:  projectID,
-		ItemID:     itemID,
-		Kind:       ptr(in.Kind),
-		Actor:      &actor,
-		Body:       ptr(in.Body),
-		Confidence: optStr(in.Confidence),
-		Metadata:   metaJSON(in.Metadata),
+		ProjectID:      projectID,
+		ItemID:         itemID,
+		Kind:           ptr(in.Kind),
+		Actor:          &actor,
+		Body:           ptr(in.Body),
+		Confidence:     optStr(in.Confidence),
+		Metadata:       metaJSON(in.Metadata),
+		IdempotencyKey: optStr(in.IdempotencyKey),
 	})
 	if err != nil {
 		return dto.Activity{}, err

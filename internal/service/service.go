@@ -157,7 +157,9 @@ func (s *Service) UpdateItem(ctx context.Context, p store.UpdateItemParams, acto
 func (s *Service) UpdateItemResult(ctx context.Context, p store.UpdateItemParams, actor string) (ItemWrite, error) {
 	var w ItemWrite
 	err := s.St.WithTx(ctx, func(q *store.Queries) error {
-		prev, err := q.GetItem(ctx, p.ID)
+		// Locked: an overlapping write to the same item waits here and then
+		// reads this one's result, so prev is never stale (flightdeck-126).
+		prev, err := q.GetItemForUpdate(ctx, p.ID)
 		if err != nil {
 			return err
 		}
@@ -208,7 +210,32 @@ func (s *Service) logStatusChange(ctx context.Context, q *store.Queries, prev, n
 
 // LogActivity appends a free-form activity row (decision/progress/comment) and
 // enqueues an activity.logged event in the same transaction.
+//
+// With an idempotency key (p.IdempotencyKey, scoped to project and actor) a
+// retry returns the row the first call wrote, unchanged, and writes nothing:
+// the same contract as create_item's key. A concurrent duplicate loses on the
+// unique index and is answered with the winner's row.
 func (s *Service) LogActivity(ctx context.Context, p store.CreateActivityParams) (store.Activity, error) {
+	hasKey := p.IdempotencyKey != nil && *p.IdempotencyKey != ""
+	if !hasKey {
+		p.IdempotencyKey = nil
+	}
+	prior := func() (store.Activity, error) {
+		actor := ""
+		if p.Actor != nil {
+			actor = *p.Actor
+		}
+		return s.St.GetActivityByIdempotencyKey(ctx, store.GetActivityByIdempotencyKeyParams{
+			ProjectID: p.ProjectID, Actor: actor, IdempotencyKey: p.IdempotencyKey,
+		})
+	}
+	if hasKey {
+		if existing, err := prior(); err == nil {
+			return existing, nil
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return store.Activity{}, err
+		}
+	}
 	var row store.Activity
 	err := s.St.WithTx(ctx, func(q *store.Queries) error {
 		var err error
@@ -218,10 +245,16 @@ func (s *Service) LogActivity(ctx context.Context, p store.CreateActivityParams)
 		}
 		return s.enqueue(ctx, q, row.ProjectID, "activity.logged", dto.ToActivity(row))
 	})
-	if err == nil {
-		s.cache.clear()
+	if err != nil {
+		if hasKey && isUniqueViolation(err) {
+			if existing, gerr := prior(); gerr == nil {
+				return existing, nil
+			}
+		}
+		return row, err
 	}
-	return row, err
+	s.cache.clear()
+	return row, nil
 }
 
 // ProjectContext builds the orient bundle for a single project. Verbosity

@@ -78,6 +78,9 @@ type Querier interface {
 	FindProjectsByAlias(ctx context.Context, alias string) ([]Project, error)
 	GetAPIKeyByHash(ctx context.Context, keyHash string) (ApiKey, error)
 	GetAPIKeyByID(ctx context.Context, id uuid.UUID) (ApiKey, error)
+	// A log_activity retry key is scoped to the project and the actor (the API
+	// key name), matching the unique index from migration 26.
+	GetActivityByIdempotencyKey(ctx context.Context, arg GetActivityByIdempotencyKeyParams) (Activity, error)
 	GetAttachment(ctx context.Context, id uuid.UUID) (Attachment, error)
 	GetContextImpactByIdempotencyKey(ctx context.Context, arg GetContextImpactByIdempotencyKeyParams) (ContextImpactEvent, error)
 	GetItem(ctx context.Context, id uuid.UUID) (Item, error)
@@ -86,6 +89,17 @@ type Querier interface {
 	GetItemByIdempotencyKey(ctx context.Context, arg GetItemByIdempotencyKeyParams) (Item, error)
 	GetItemByRef(ctx context.Context, lower string) (Item, error)
 	GetItemForSync(ctx context.Context, id uuid.UUID) (Item, error)
+	// Reads the row a status write is about to change and locks it until the
+	// transaction ends, so two overlapping writes to one item run one after the
+	// other and the second sees the first's result (flightdeck-126): a retried
+	// completion of a recurring item cannot spawn a second successor. NO KEY
+	// UPDATE is the lock an UPDATE of non-key columns takes anyway; it does not
+	// block inserts of rows that reference the item (activity, links, refs).
+	GetItemForUpdate(ctx context.Context, id uuid.UUID) (Item, error)
+	// The existing ref with this (item, kind, ref), if any: add_item_ref returns it
+	// instead of inserting a duplicate. Oldest first, in case duplicates written
+	// before flightdeck-126 exist.
+	GetItemRefByValue(ctx context.Context, arg GetItemRefByValueParams) (ItemRef, error)
 	GetProjectByID(ctx context.Context, id uuid.UUID) (Project, error)
 	GetProjectBySlug(ctx context.Context, slug string) (Project, error)
 	GetSetting(ctx context.Context, key string) (Setting, error)
@@ -97,6 +111,9 @@ type Querier interface {
 	InsertActivityEmbedding(ctx context.Context, arg InsertActivityEmbeddingParams) error
 	InsertSearchLog(ctx context.Context, arg InsertSearchLogParams) error
 	InsertToolCall(ctx context.Context, arg InsertToolCallParams) error
+	// Whether an item already carries an activity of this kind with this exact
+	// body; complete_item uses it so a retried call does not log its decision twice.
+	ItemHasActivity(ctx context.Context, arg ItemHasActivityParams) (bool, error)
 	// Atomically claim a batch of due events and push their next attempt into the
 	// future (a lease), so delivery happens outside the row lock and concurrent
 	// workers never grab the same event.
@@ -188,6 +205,10 @@ type Querier interface {
 	// bugs still sitting in backlog (never triaged) older than the cutoff.
 	ListUntriagedBugs(ctx context.Context, createdAt time.Time) ([]ListUntriagedBugsRow, error)
 	ListWebhooks(ctx context.Context) ([]Webhook, error)
+	// Serialises add_item_ref per item so the check-then-insert is race-free
+	// without a unique constraint (item_refs may already hold duplicates). No
+	// deleted_at filter: refs could always be added to any existing item row.
+	LockItemRow(ctx context.Context, id uuid.UUID) error
 	LockWebhookSubscriptionsExclusive(ctx context.Context) error
 	// Subscription gate. Writers enqueue an outbox event only when a webhook
 	// subscribes (HasWebhookSubscriber), and they take this lock SHARED first;
