@@ -58,18 +58,21 @@ export function ProjectDrawer({
   // project from orient reads and pickers; purging is the hard delete and is
   // only offered once archived, behind a type-the-slug confirmation.
   const [confirmSlug, setConfirmSlug] = useState("");
+  // Status, parent and deletion can each change what other project views
+  // list, so they refresh every context and the project list. Each stays its
+  // own mutation so its pending and error state stay its own.
+  const refreshProjectViews = () => {
+    qc.invalidateQueries({ queryKey: ["context"] });
+    qc.invalidateQueries({ queryKey: ["projects"] });
+  };
   const archive = useMutation({
     mutationFn: (status: ProjectStatus) => api.patchProject(slug, { status }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["context"] });
-      qc.invalidateQueries({ queryKey: ["projects"] });
-    },
+    onSuccess: refreshProjectViews,
   });
   const purge = useMutation({
     mutationFn: () => api.deleteProject(slug),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["context"] });
-      qc.invalidateQueries({ queryKey: ["projects"] });
+      refreshProjectViews();
       onClose();
     },
   });
@@ -77,10 +80,7 @@ export function ProjectDrawer({
   // "" clears the parent (back to root); the server rejects cycles with a 400.
   const setParent = useMutation({
     mutationFn: (parent: string) => api.patchProject(slug, { parent }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["context"] });
-      qc.invalidateQueries({ queryKey: ["projects"] });
-    },
+    onSuccess: refreshProjectViews,
   });
 
   // domain / sensitivity save on change; the server validates the values.

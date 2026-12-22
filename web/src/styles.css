@@ -148,7 +148,8 @@ textarea {
   background: var(--panel);
 }
 .filterbar select,
-.filterbar input {
+.filterbar input,
+.project-board-bar select {
   background: var(--panel-2);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -277,7 +278,10 @@ textarea {
   font-size: 11px;
   color: var(--muted);
 }
-.tag {
+/* Small pill badges. .recur-badge and .due-badge add their own rules below. */
+.tag,
+.recur-badge,
+.due-badge {
   font-size: 11px;
   color: var(--muted);
   background: var(--bg);
@@ -313,7 +317,9 @@ textarea {
   flex-wrap: wrap;
 }
 .quick-add input,
-.quick-add select {
+.quick-add select,
+.link-form select,
+.link-form input {
   background: var(--panel-2);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -461,12 +467,6 @@ textarea {
 }
 
 .recur-badge {
-  font-size: 11px;
-  color: var(--muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  padding: 1px 6px;
-  border-radius: 6px;
   white-space: nowrap;
   max-width: 140px;
   overflow: hidden;
@@ -523,13 +523,6 @@ textarea {
   display: flex;
   gap: 8px;
   align-items: center;
-}
-.link-form select,
-.link-form input {
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 10px;
 }
 .link-form input,
 .link-form .target-pick {
@@ -736,12 +729,6 @@ textarea {
 
 /* --- due dates + agenda --- */
 .due-badge {
-  font-size: 11px;
-  color: var(--muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  padding: 1px 6px;
-  border-radius: 6px;
   white-space: nowrap;
 }
 .due-badge.overdue {
@@ -818,12 +805,6 @@ textarea {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-.project-board-bar select {
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 10px;
 }
 .project-board-bar .check {
   display: flex;

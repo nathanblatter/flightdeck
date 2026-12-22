@@ -1,15 +1,4 @@
-import { useMemo, useRef, useState } from "react";
-import {
-  DndContext,
-  DragOverlay,
-  PointerSensor,
-  useDraggable,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-  type DragStartEvent,
-} from "@dnd-kit/core";
+import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, PROJECT_DOMAINS, type Project, type ProjectDomain, type ProjectStatus } from "../api";
 import {
@@ -21,6 +10,7 @@ import {
   projectColor,
   relativeTime,
 } from "../lib";
+import { DraggableCard, KanbanBoard, KanbanColumn, useBoardDnd } from "./Kanban";
 
 function ProjectCardBody({ project }: { project: Project }) {
   const open = openItemCount(project.item_counts);
@@ -64,60 +54,6 @@ function ProjectCardBody({ project }: { project: Project }) {
   );
 }
 
-function ProjectCard({
-  project,
-  onOpen,
-}: {
-  project: Project;
-  onOpen: (slug: string) => void;
-}) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: project.slug,
-  });
-  const style = transform
-    ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)`, zIndex: 50 }
-    : undefined;
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className={`card${isDragging ? " dragging" : ""}`}
-      {...listeners}
-      {...attributes}
-      onClick={() => onOpen(project.slug)}
-    >
-      <ProjectCardBody project={project} />
-    </div>
-  );
-}
-
-function ProjectColumn({
-  id,
-  label,
-  projects,
-  onOpen,
-}: {
-  id: ProjectStatus;
-  label: string;
-  projects: Project[];
-  onOpen: (slug: string) => void;
-}) {
-  const { setNodeRef, isOver } = useDroppable({ id });
-  return (
-    <div className={`column${isOver ? " over" : ""}`} ref={setNodeRef}>
-      <div className="column-head">
-        <span>{label}</span>
-        <span className="count">{projects.length}</span>
-      </div>
-      <div className="column-body">
-        {projects.map((p) => (
-          <ProjectCard key={p.slug} project={p} onOpen={onOpen} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
 // ProjectBoard is the kanban of projects themselves: one column per lifecycle
 // status, drag a card to move the project. Paused projects are off the board
 // unless asked for; archived ones never appear (the project picker reaches
@@ -132,13 +68,6 @@ export function ProjectBoard({
   const qc = useQueryClient();
   const [domain, setDomain] = useState<ProjectDomain | "">("");
   const [showPaused, setShowPaused] = useState(false);
-  const [activeSlug, setActiveSlug] = useState<string | null>(null);
-  // A drag ends with a click on the card; swallow it so a drop doesn't open
-  // the drawer (same guard as the item board).
-  const justDragged = useRef(false);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-  );
 
   const move = useMutation({
     mutationFn: ({ slug, status }: { slug: string; status: ProjectStatus }) =>
@@ -148,6 +77,13 @@ export function ProjectBoard({
       qc.invalidateQueries({ queryKey: ["context"] });
       qc.invalidateQueries({ queryKey: ["activity"] });
     },
+  });
+
+  // Drags look projects up in the full list, not only the visible ones.
+  const dnd = useBoardDnd<Project, ProjectStatus>({
+    find: (slug) => projects.find((p) => p.slug === slug),
+    statusOf: (p) => p.status,
+    onMove: (p, status) => move.mutate({ slug: p.slug, status }),
   });
 
   const columns = showPaused
@@ -171,24 +107,8 @@ export function ProjectBoard({
     return map;
   }, [visible]);
 
-  const activeProject = projects.find((p) => p.slug === activeSlug);
-
-  function onDragStart(e: DragStartEvent) {
-    setActiveSlug(String(e.active.id));
-  }
-  function onDragEnd(e: DragEndEvent) {
-    setActiveSlug(null);
-    justDragged.current = true;
-    setTimeout(() => {
-      justDragged.current = false;
-    }, 0);
-    const overId = e.over?.id;
-    if (!overId) return;
-    const project = projects.find((p) => p.slug === e.active.id);
-    if (project && project.status !== overId) {
-      move.mutate({ slug: project.slug, status: overId as ProjectStatus });
-    }
-  }
+  const activeProject = dnd.active;
+  const openProject = dnd.unlessJustDragged(onOpenProject);
 
   return (
     <div className="project-board">
@@ -217,28 +137,23 @@ export function ProjectBoard({
           <span className="sm error">{(move.error as Error).message}</span>
         )}
       </div>
-      <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd}>
-        <div className="board">
-          {columns.map((c) => (
-            <ProjectColumn
-              key={c.id}
-              id={c.id}
-              label={c.label}
-              projects={byColumn.get(c.id) ?? []}
-              onOpen={(slug) => {
-                if (!justDragged.current) onOpenProject(slug);
-              }}
-            />
-          ))}
-        </div>
-        <DragOverlay>
-          {activeProject ? (
-            <div className="card dragging">
-              <ProjectCardBody project={activeProject} />
-            </div>
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+      <KanbanBoard
+        dnd={dnd}
+        overlay={activeProject ? <ProjectCardBody project={activeProject} /> : null}
+      >
+        {columns.map((c) => {
+          const list = byColumn.get(c.id) ?? [];
+          return (
+            <KanbanColumn key={c.id} id={c.id} label={c.label} count={list.length}>
+              {list.map((p) => (
+                <DraggableCard key={p.slug} id={p.slug} onClick={() => openProject(p.slug)}>
+                  <ProjectCardBody project={p} />
+                </DraggableCard>
+              ))}
+            </KanbanColumn>
+          );
+        })}
+      </KanbanBoard>
     </div>
   );
 }
