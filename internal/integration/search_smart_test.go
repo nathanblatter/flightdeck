@@ -38,7 +38,7 @@ func TestSearchSmartLexicalPath(t *testing.T) {
 	proj := pgtype.UUID{Bytes: p.ID, Valid: true}
 
 	// Exact FTS term hits both auth items and not the deploy chore.
-	items, _, err := svc.SearchSmart(ctx, "authentication", proj, nil, nil, 0, 0)
+	items, _, _, err := svc.SearchSmart(ctx, "authentication", proj, nil, nil, 0, 0)
 	if err != nil {
 		t.Fatalf("SearchSmart FTS: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestSearchSmartLexicalPath(t *testing.T) {
 	}
 
 	// Misspelling has no FTS/semantic hit → trigram fallback must still surface it.
-	items, _, err = svc.SearchSmart(ctx, "authentcation", proj, nil, nil, 0, 0)
+	items, _, _, err = svc.SearchSmart(ctx, "authentcation", proj, nil, nil, 0, 0)
 	if err != nil {
 		t.Fatalf("SearchSmart fuzzy: %v", err)
 	}
@@ -82,7 +82,7 @@ func BenchmarkSearchSmartLexical(b *testing.B) {
 	proj := pgtype.UUID{Bytes: p.ID, Valid: true}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, _, err := svc.SearchSmart(ctx, "authentication", proj, nil, nil, 0, 0); err != nil {
+		if _, _, _, err := svc.SearchSmart(ctx, "authentication", proj, nil, nil, 0, 0); err != nil {
 			b.Fatalf("search: %v", err)
 		}
 	}

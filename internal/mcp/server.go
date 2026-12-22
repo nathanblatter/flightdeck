@@ -571,7 +571,7 @@ func (h *handlers) register(s *mcpsdk.Server) {
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "search",
-		Description: "Search items and activity. Blends exact full-text, any-term (most words match), and semantic (meaning-based, vector) recall; short queries fall back to trigram for typos/fragments.",
+		Description: "Search items and activity. Blends exact full-text, any-term (most words match), and semantic (meaning-based, vector) recall; short queries fall back to trigram for typos/fragments. If the semantic tier had to be skipped (the query embedding timed out or failed) the response carries a 'notices' line: the matches are then keyword-only, so an empty result is weaker evidence that nothing is filed; repeat the same query to get the blended results.",
 	}, h.search)
 
 	addTool(h, s, &mcpsdk.Tool{
@@ -753,7 +753,7 @@ func (h *handlers) search(ctx context.Context, _ *mcpsdk.CallToolRequest, in sea
 		lim = &l
 	}
 	itemMax, actMax := service.BodyLimits(verbosityOf(in.Verbosity))
-	items, acts, err := h.svc.SearchSmart(ctx, in.Query, projectID, optStr(in.Type), lim, itemMax, actMax)
+	items, acts, info, err := h.svc.SearchSmart(ctx, in.Query, projectID, optStr(in.Type), lim, itemMax, actMax)
 	if err != nil {
 		return dto.SearchResults{}, err
 	}
@@ -761,6 +761,7 @@ func (h *handlers) search(ctx context.Context, _ *mcpsdk.CallToolRequest, in sea
 		Query:    in.Query,
 		Items:    items,
 		Activity: acts,
+		Notices:  info.Notices(),
 	}, nil
 }
 

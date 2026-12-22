@@ -8,6 +8,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -19,10 +20,45 @@ import (
 // makes a model change self-invalidating. The whole thing is best-effort: a nil
 // client (no REDIS_URL) or any Redis error degrades silently to a live embed,
 // exactly like semantic search degrades to lexical.
+//
+// In front of Redis sits a small in-process map of the most recent queries.
+// It is what guarantees "a query whose embed missed the deadline is a cache hit
+// when repeated" on an instance with no Redis (or while Redis is down); it is
+// lost on restart, which only costs one live embed.
 type vecCache struct {
-	rdb   *redis.Client // nil when unconfigured — every method is a no-op
+	rdb   *redis.Client // nil when unconfigured — Redis is skipped
 	ttl   time.Duration
 	model string
+
+	mu    sync.Mutex
+	mem   map[string][]float32
+	order []string // insertion order of mem's keys, oldest first
+}
+
+// vecCacheMemEntries caps the in-process layer (about 6 KB per 1536-dim vector).
+const vecCacheMemEntries = 256
+
+func (c *vecCache) memGet(key string) ([]float32, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.mem[key]
+	return v, ok
+}
+
+func (c *vecCache) memSet(key string, vec []float32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.mem == nil {
+		c.mem = make(map[string][]float32)
+	}
+	if _, ok := c.mem[key]; !ok {
+		c.order = append(c.order, key)
+		if len(c.order) > vecCacheMemEntries {
+			delete(c.mem, c.order[0])
+			c.order = c.order[1:]
+		}
+	}
+	c.mem[key] = vec
 }
 
 // newVecCache builds a cache from FLIGHTDECK_REDIS_URL (falling back to
@@ -54,20 +90,35 @@ func (c *vecCache) key(q string) string {
 
 // get returns a cached vector for q, or (nil,false) on miss/error.
 func (c *vecCache) get(ctx context.Context, q string) ([]float32, bool) {
+	if c == nil {
+		return nil, false
+	}
+	key := c.key(q)
+	if v, ok := c.memGet(key); ok {
+		return v, true
+	}
 	if !c.enabled() {
 		return nil, false
 	}
-	b, err := c.rdb.Get(ctx, c.key(q)).Bytes()
+	b, err := c.rdb.Get(ctx, key).Bytes()
 	if err != nil {
 		// redis.Nil (miss) is expected; other errors just mean "embed live".
 		return nil, false
 	}
-	return decodeVec(b)
+	v, ok := decodeVec(b)
+	if ok {
+		c.memSet(key, v)
+	}
+	return v, ok
 }
 
 // set stores q's vector for the cache TTL, best-effort.
 func (c *vecCache) set(ctx context.Context, q string, vec []float32) {
-	if !c.enabled() || len(vec) == 0 {
+	if c == nil || len(vec) == 0 {
+		return
+	}
+	c.memSet(c.key(q), vec)
+	if !c.enabled() {
 		return
 	}
 	if err := c.rdb.Set(ctx, c.key(q), encodeVec(vec), c.ttl).Err(); err != nil {

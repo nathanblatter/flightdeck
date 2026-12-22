@@ -312,6 +312,15 @@ shared keywords.
   `FLIGHTDECK_SEMANTIC_MAX_DISTANCE` (default `0.6`).
 - **If `OPENAI_API_KEY` is unset, the embedder no-ops and search degrades
   cleanly to lexical-only (FTS + trigram)** — nothing breaks.
+- A search waits for its query embedding up to `FLIGHTDECK_EMBED_TIMEOUT_MS`
+  (default `800`), or `FLIGHTDECK_EMBED_COLD_TIMEOUT_MS` (default `2000`) for
+  the first embed after the client sat unused for
+  `FLIGHTDECK_EMBED_COLD_AFTER_S` (default `60`): a cold call pays connection
+  setup too. Past the deadline the search returns keyword-only results **and
+  says so** (`notices` in the search response, REST and MCP); the embed is not
+  cancelled but finishes in the background and is cached, so the same query
+  repeated is blended. Each live query embed logs one line with its timing
+  split (`dns`, `connect`, `tls`, `first_byte`, `reused`).
 - A background worker backfills missing embeddings (on create, and after a
   title/body edit invalidates them); writes never block on the embedding API.
 
