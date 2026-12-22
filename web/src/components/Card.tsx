@@ -1,6 +1,6 @@
-import { useDraggable } from "@dnd-kit/core";
 import type { Item, Project } from "../api";
 import { PRIORITY_COLOR, TYPE_GLYPH, chipLabel, formatDue, isOverdue, projectColor } from "../lib";
+import { DraggableCard } from "./Kanban";
 
 export function Card({
   item,
@@ -13,25 +13,8 @@ export function Card({
   onOpenProject: (slug: string) => void;
   onOpenItem: (item: Item) => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } =
-    useDraggable({ id: item.id });
-
-  const style = transform
-    ? {
-        transform: `translate3d(${transform.x}px, ${transform.y}px, 0)`,
-        zIndex: 50,
-      }
-    : undefined;
-
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className={`card${isDragging ? " dragging" : ""}`}
-      {...listeners}
-      {...attributes}
-      onClick={() => onOpenItem(item)}
-    >
+    <DraggableCard id={item.id} onClick={() => onOpenItem(item)}>
       <div className="card-top">
         <span className="glyph" title={item.type}>
           {TYPE_GLYPH[item.type] ?? "◆"}
@@ -90,6 +73,6 @@ export function Card({
           </span>
         ))}
       </div>
-    </div>
+    </DraggableCard>
   );
 }
