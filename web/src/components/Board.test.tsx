@@ -170,6 +170,49 @@ describe("Board (items)", () => {
     expect(spy.mock.calls.map((c) => c[0])).toEqual([{ queryKey: ["items"] }, { queryKey: ["activity"] }]);
   });
 
+  it("a refused move (409) shows the server's reason and the card snaps back", async () => {
+    const reason =
+      'cannot mark fd-a done: 1 of 1 acceptance criteria unmet: "CI green". Tick each one done in acceptance_criteria (the same update may also set status=done), or set status=wontfix if it will not be done.';
+    fetchMock.mockImplementationOnce(
+      async () => new Response(JSON.stringify({ error: reason }), { status: 409 }),
+    );
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    await drag(cardFor("Low todo"), columnByLabel("Done"));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ status: "done" });
+    // The card is back in its own column; nothing was refetched.
+    expect(titlesIn(columnByLabel("To do"))).toContain("Low todo");
+    expect(titlesIn(columnByLabel("Done"))).toEqual(["Done thing"]);
+    expect(spy).not.toHaveBeenCalled();
+    expect(document.querySelectorAll(".card.dragging")).toHaveLength(0);
+    // The reason is on screen, naming the card and the column.
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain(`fd-a was not moved to Done: ${reason}`);
+    // Dismiss clears it; a later successful move shows no error. (Wait out
+    // dnd-kit's 50ms post-drop click blocker first, as a person would.)
+    await flush(100);
+    fireEvent.click(within(alert).getByRole("button", { name: "Dismiss" }));
+    await flush();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await drag(cardFor("Low todo"), columnByLabel("Blocked"));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a new move clears the previous refusal", async () => {
+    fetchMock.mockImplementationOnce(
+      async () => new Response(JSON.stringify({ error: "nope" }), { status: 409 }),
+    );
+    await drag(cardFor("Low todo"), columnByLabel("Done"));
+    await flush();
+    expect(screen.getByRole("alert").textContent).toContain("nope");
+    await drag(cardFor("Low todo"), columnByLabel("Blocked"));
+    await flush();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("highlights the column under the dragged card", async () => {
     const d = await startDrag(cardFor("Low todo"));
     await d.hover(columnByLabel("Blocked"));

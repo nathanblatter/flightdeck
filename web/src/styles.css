@@ -787,6 +787,28 @@ textarea {
   line-height: 1.35;
 }
 
+/* item board: a refused move shows its reason above the columns */
+.item-board {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+.item-board .board {
+  flex: 1;
+  min-height: 0;
+}
+.board-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
 /* projects board */
 .filterbar[hidden] {
   display: none;

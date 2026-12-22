@@ -596,7 +596,7 @@ func (h *handlers) register(s *mcpsdk.Server) {
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "update_item",
-		Description: "Update an item (type=reference reclassifies it as a durable fact, not work). A status change automatically appends a 'status_change' activity. Moving a recurring item (recur set) to done spawns its successor, returned as 'spawned'.",
+		Description: "Update an item (type=reference reclassifies it as a durable fact, not work). A status change automatically appends a 'status_change' activity. Moving a recurring item (recur set) to done spawns its successor, returned as 'spawned'. Moving an item to done is refused while any acceptance criterion is unmet (one call may tick the last criteria and set done); wontfix is always allowed.",
 	}, h.updateItem)
 
 	addTool(h, s, &mcpsdk.Tool{
@@ -631,7 +631,7 @@ func (h *handlers) register(s *mcpsdk.Server) {
 
 	addTool(h, s, &mcpsdk.Tool{
 		Name:        "complete_item",
-		Description: "Close an item in one call: mark it done, record the why as a decision, and optionally refresh the project summary. The unit of work an agent actually finishes. A recurring item (recur set) spawns its successor, returned as 'spawned' — a free-text rule's successor has no due date, so set it.",
+		Description: "Close an item in one call: mark it done, record the why as a decision, and optionally refresh the project summary. The unit of work an agent actually finishes. A recurring item (recur set) spawns its successor, returned as 'spawned' — a free-text rule's successor has no due date, so set it. Refused while any acceptance criterion is unmet (the error lists them): tick them with update_item first, or use status=wontfix. Close an item tagged nathan-gated only when the owner has told you to.",
 	}, h.completeItem)
 
 	addTool(h, s, &mcpsdk.Tool{

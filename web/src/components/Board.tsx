@@ -21,8 +21,12 @@ export function Board({
 }) {
   const qc = useQueryClient();
 
+  // A drop is not applied locally: the card stays in its column until the
+  // PATCH succeeds and the items refetch. So a refused move (for example done
+  // while an acceptance criterion is unmet, a 409) leaves the card where it
+  // was, and the server's reason is shown above the board.
   const move = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: ItemStatus }) =>
+    mutationFn: ({ id, status }: { id: string; status: ItemStatus; ref: string }) =>
       api.patchItem(id, { status }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["items"] });
@@ -33,7 +37,7 @@ export function Board({
   const dnd = useBoardDnd<Item, ItemStatus>({
     find: (id) => items.find((i) => i.id === id),
     statusOf: (it) => it.status,
-    onMove: (it, status) => move.mutate({ id: it.id, status }),
+    onMove: (it, status) => move.mutate({ id: it.id, status, ref: it.ref }),
   });
 
   const byColumn = useMemo(() => {
@@ -56,7 +60,20 @@ export function Board({
   const openItem = dnd.unlessJustDragged(onOpenItem);
 
   return (
-    <KanbanBoard
+    <div className="item-board">
+      {move.isError && move.variables && (
+        <div className="board-error sm" role="alert">
+          <span className="error">
+            {move.variables.ref} was not moved to{" "}
+            {COLUMNS.find((c) => c.id === move.variables.status)?.label ?? move.variables.status}:{" "}
+            {(move.error as Error).message}
+          </span>
+          <button className="btn ghost" onClick={() => move.reset()} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+      <KanbanBoard
       dnd={dnd}
       overlay={
         activeItem ? (
@@ -87,6 +104,7 @@ export function Board({
           </KanbanColumn>
         );
       })}
-    </KanbanBoard>
+      </KanbanBoard>
+    </div>
   );
 }
